@@ -55,12 +55,6 @@ bool sl_bend_rest(const sl_vec3 x[4], float weight[4], float *scale);
 float sl_bend_energy(const sl_vec3 x[4], const float weight[4], float scale,
                      float stiffness);
 
-/* Gradient of slot in [0, 4); the Hessian block is the constant
- * stiffness * scale * weight_slot^2 * I, returned as its scalar. */
-void sl_bend_vertex(const sl_vec3 x[4], const float weight[4], float scale,
-                    float stiffness, uint32_t slot, sl_vec3 *gradient,
-                    float *hessian);
-
 /* Signed distance, meters, from p to the collider surface (positive
  * outside) and the outward unit normal there. A point on a sphere center
  * or capsule axis gets an arbitrary but fixed unit normal. collider must be

@@ -102,11 +102,12 @@ static inline float sl_pair_share(const sl_contact_pair *p)
 
 /* Vertex state is SoA by field; each field is a packed array of vec3 (or
  * scalars) indexed by the global vertex index. Triangle, bending and edge
- * data are SoA likewise. Memory per vertex capacity is 6 vec3 + 2 float +
- * 3 bytes + 3 uint32 = 95 bytes; per triangle capacity 3 + 4 + 1 words
- * plus 3 references, 1.5 bending stencils of 4 + 4 + 1 words and 4
- * references each, and 3 edges of 2 words: 146 bytes. A 64 x 64 cell grid
- * (4225 vertices, 8192 triangles) therefore needs about 1.6 MB. Self
+ * data are SoA likewise. Memory per vertex capacity is 6 vec3 + 3 float +
+ * 3 bytes + 5 uint32 = 107 bytes; per triangle capacity 3 + 4 + 1 words
+ * plus 3 references, 1.5 bending stencils of 4 + 4 + 1 words, 4 references
+ * and 4 row entries of 2 words each, and 3 edges of 2 words: 194 bytes. A
+ * 64 x 64 cell grid (4225 vertices, 8192 triangles) therefore needs about
+ * 2.0 MB. Self
  * contact adds its own arrays, including one vec3 per vertex for
  * position_next. */
 struct sl_world_state {
@@ -225,6 +226,22 @@ struct sl_world_state {
     uint32_t *bend_index; /* 4 per stencil */
     float *bend_weight;   /* 4 per stencil, dimensionless cotangent sums */
     float *bend_scale;    /* per stencil, 1/m^2 */
+
+    /* The bending energy per unit stiffness as a matrix, one row per vertex:
+     * entry (i, j) is Q_ij = sum over stencils of scale * weight_i *
+     * weight_j, 1/m^2. The solver reads only these; the stencils above build
+     * them and report energy. CSR: row i lists its neighbours j != i (global
+     * indices), and the diagonal is stored apart, being also the bending
+     * Hessian block (Q_ii I). Rows sum to zero, as the weights do.
+     *
+     * Capacity: two vertices of a stencil share a mesh edge or are its two
+     * wings, so a cloth has at most E + I distinct pairs, with
+     * E = (3T + B) / 2 edges, I = (3T - B) / 2 of them interior and B on
+     * the boundary: 3T pairs, 6T entries. */
+    uint32_t *bend_row_offset; /* vertex_capacity + 1 */
+    uint32_t *bend_row_vertex;
+    float *bend_row_weight;
+    float *bend_row_diagonal; /* per vertex */
 
     /* Unique mesh edges, 2 global vertex indices each, for damping. */
     uint32_t *edge_index;

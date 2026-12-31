@@ -119,18 +119,17 @@ scene runs twice, and the process exits nonzero if the hashes differ. With
 the serial hash. Use `--scene`, `--warmup`, and `--steps` to choose a smaller
 workload.
 
-On an Apple M4 Pro, a vertex-sweep costs about 130 ns on one thread.
+On an Apple M4 Pro, a vertex-sweep costs about 100 ns on one thread.
 Substeps scale with resolution under the stability rule, so cost grows
 faster than the vertex count:
 
 | Scene | Substeps | 1 thread | 8 threads |
 | --- | --- | --- | --- |
-| 32×32 curtain | 34 | 5.0 ms | 2.8 ms |
-| 64×64 curtain | 68 | 40.6 ms | 16.1 ms |
+| 32×32 curtain | 34 | 3.4 ms | 2.3 ms |
+| 64×64 curtain | 68 | 27.6 ms | 14.0 ms |
 
-Edge damping and self-contact detection are still single-threaded, so the
-pile gains little from threads. Details are in
-[docs/solver.md](docs/solver.md#threading).
+Edge damping is still single-threaded, which limits the gain from threads.
+Details are in [docs/solver.md](docs/solver.md#threading).
 
 The same build also produces `sl_compare`, which runs VBD, XPBD, and SIPD
 head to head on shared scenes. Results and the decision they support are in
@@ -220,5 +219,9 @@ embedded, installed, and relocated consumers.
   about 3% on a hanging sheet at the automatic substep count. Raise
   `substep_count` or `iteration_count` to reduce it.
 - **Flat rest bending.** Bending assumes the rest surface is flat.
-- **Single-threaded scalar code.** The color ordering keeps threading and SIMD
-  open without changing results.
+- **Speed spikes on stiff cloth.** Late in a stiff drape, single vertices
+  often shoot off briefly, at up to tens of m/s, at the automatic substep
+  count. Twice the substeps nearly prevent it. See
+  [docs/solver.md](docs/solver.md#late-speed-spikes-on-stiff-drapes).
+- **Scalar code.** Threads are optional and never change results; there is no
+  SIMD.

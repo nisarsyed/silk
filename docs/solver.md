@@ -535,8 +535,17 @@ at cloth add, at most 65 colors, 7 on a grid. It was reverted.
 
 Parallel coloring had looked like the biggest win (curtain 3.5× on 8
 threads, against 2.5× without it), and it made the single-threaded path
-faster too. Damping that keeps its strength under a parallel order needs a
-different formulation, which is future work.
+faster too.
+
+**Reopened (December 2026).** The evidence above is one run per variant, and
+this scene is chaotic. Over 340 runs each with vertices jittered by up to
+10 µm, the skirt passed 4 m/s in the last second in 45% of runs in serial
+order and 43% in a rebuilt color order, a difference well within chance. So
+this scene is no evidence against color order. The weaker damping of long
+waves may still matter elsewhere; the decision needs an ensemble on more
+scenes. The speed bound was removed from the test, because it failed on
+correct code and did not separate the two orders (see
+[below](#late-speed-spikes-on-stiff-drapes)).
 
 ### Granularity
 
@@ -560,22 +569,28 @@ pool's dispatch latency matters:
 
 ### Results
 
-Best of three runs, Apple M4 Pro (8 performance and 4 efficiency cores),
-release build, ms per 1/60 s step:
+Best of at least two runs, Apple M4 Pro (8 performance and 4 efficiency
+cores), release build, ms per 1/60 s step, December 2026, with the
+[precomputed bending rows](#precomputed-bending-rows):
 
 | Scene | 1 thread | 4 threads | 8 threads |
 | --- | ---: | ---: | ---: |
-| 32×32 curtain | 5.0 | 2.6 (1.9×) | 2.8 (1.8×) |
-| 64×64 curtain | 40.6 | 18.5 (2.2×) | 16.1 (2.5×) |
-| 64×64 drape | 36.0 | 16.1 (2.2×) | 13.9 (2.6×) |
-| 48×48 flag | 15.1 | 7.3 (2.1×) | 6.3 (2.4×) |
-| three 30×30 sheets (self contact) | 56.8 | 20.0 (2.8×) | 14.7 (3.9×) |
+| 32×32 curtain | 3.4 | 2.1 (1.6×) | 2.3 (1.5×) |
+| 64×64 curtain | 27.6 | 15.3 (1.8×) | 14.0 (2.0×) |
+| 64×64 drape | 24.9 | 13.2 (1.9×) | 12.2 (2.0×) |
+| 48×48 flag | 10.3 | 5.9 (1.7×) | 5.5 (1.9×) |
+| three 30×30 sheets (self contact) | 53.8 | 19.3 (2.8×) | 14.3 (3.8×) |
 
-Single-threaded times and contact-free hashes are unchanged from before
-threading. The pile ran at 49.2 ms (4 threads) and 49.9 ms (8) before
-detection was parallel, with the same hash. The threaded hash matches the serial one in every scene and at
-every thread count tried (2–12). Beyond the performance cores, speed falls:
-the 64×64 curtain runs at 1.85× on 10 threads and 1.7× on 12, because every
+The rows cut the time of the contact-free scenes by 14–21% on 4 and 8 threads,
+against about 32% on one: they shorten the parallel sweeps, so serial damping
+is now a larger share of the step and the speedup from threads is lower than
+it was (2.5× on the 64×64 curtain with 8 threads before the rows).
+
+Before detection was parallel, the pile ran at 49.2 ms (4 threads) and
+49.9 ms (8), against 56.8 ms on one. The threaded hash matches the serial one
+in every scene and at every thread count tried (2–12 before the rows, 4 and 8
+since). Beyond the performance cores, speed falls:
+before the rows, the 64×64 curtain ran at 1.85× on 10 threads and 1.7× on 12, because every
 color waits for its slowest range and efficiency cores are slower. Use at
 most the number of performance cores.
 
@@ -585,8 +600,80 @@ both without self contact and with a self-folded sheet. CI also runs the
 benchmark on four threads against the serial hashes, and ThreadSanitizer
 found no races in the pool.
 
+## Precomputed bending rows
+
+The bending energy is quadratic with constant rest weights, so its gradient
+at vertex i is linear in the positions: `k · Σ_j Q_ij (x_j − x_i)`, with
+`Q_ij` the sum over stencils of `scale · weight_i · weight_j`. The rows sum
+to zero, so only differences enter. silk builds one row per vertex when a
+cloth is added, and the sweep reads that instead of the vertex's stencils.
+
+- **Work.** On the 32×32 grid a vertex averages 9.5 neighbours, against 11.0
+  stencils of four positions each.
+- **Memory.** 8 bytes per entry, at most 6 entries per triangle: 48 bytes per
+  triangle and 8 per vertex, 2.0 MB for the 64×64 grid against 1.6 MB.
+- **Accuracy.** Against a double-precision reference on the 32×32 curtain,
+  the mean force error is 2.9·10⁻¹⁰ N, against 1.1·10⁻¹⁰ N for the stencils
+  and a mean bending force of 2.4·10⁻⁵ N.
+- **Results** differ from the stencil loop only by rounding, so every hash
+  changed once.
+- **Limit.** It holds only for quadratic energies. Dihedral-angle bending
+  would need the stencils again.
+
+Milliseconds per 1/60 s step on one thread, Apple M4 Pro, best of 8 to 10
+interleaved runs over the first 20 steps:
+
+| Scene | Stencils | Rows | Speedup |
+| --- | ---: | ---: | ---: |
+| 32×32 curtain | 5.0 | 3.4 | 1.5× |
+| 64×64 curtain | 40.0 | 27.6 | 1.4× |
+| 64×64 drape | 35.3 | 23.9 | 1.5× |
+| 48×48 flag | 15.2 | 10.3 | 1.5× |
+
+In `sl_compare`, VBD at 64 substeps went from 5.4 to 3.8 ms per step. A VBD
+sweep now costs slightly less than an XPBD one (4.0 ms).
+
+The pile (`pile-30`) went from 44 to 54 ms, which is its trajectory and not
+the rows: its cost follows the number of detections, and it is chaotic. Over
+20 runs each with vertices moved by up to 10 µm, it averaged 6.64 detections
+per step with stencils (5.9 to 7.2) and 6.60 with rows (6.0 to 7.5), with no
+crossings in either. The unperturbed stencil run, at 4.80, was an outlier.
+
+## Late speed spikes on stiff drapes
+
+In the stiff 1.2 m drape of `sphere_drape_outside` (μ = 10⁴ N/m, 5 cm edges,
+no self contact), single vertices of the hanging skirt often shoot off long
+after the sheet has landed. Peak vertex speed over the last of three seconds,
+with each vertex coordinate jittered by up to 10 µm and no fused
+multiply-add:
+
+| Variant | Substeps | Runs | Over 4 m/s | Worst |
+| --- | ---: | ---: | ---: | ---: |
+| stencil bending (before) | 48 | 340 | 42% | 69 m/s |
+| precomputed rows | 48 | 341 | 45% | 70 m/s |
+| precomputed rows, color-order damping | 48 | 340 | 43% | 70 m/s |
+| precomputed rows | 64 | 96 | 23% | 83 m/s |
+| precomputed rows | 80 | 96 | 6% | 42 m/s |
+| precomputed rows | 96 | 96 | 0% | 3.1 m/s |
+| precomputed rows | 128 | 96 | 2% | 9.0 m/s |
+
+- 48 is the automatic count, so `SL_STIFFNESS_STEP_MAX` does not prevent the
+  spikes. Twice as many substeps nearly do.
+- **Energy.** In about 3% of runs at 48 substeps the total energy rises above
+  its initial 1.4 J, and the cloth is pressed more than half its thickness
+  into the contact shell. Stencils and rows do both alike: energy in 6 and 4
+  of 150 runs (worst 6.3 J and 0.9 J), depth in 4 of 150 each. The test
+  passes because its one run is not among them.
+- The cause is not known. It is the first item of the roadmap's Milestone 10.
+- **Sampling.** The scene is symmetric, so rounding alone picks how the skirt
+  folds. Varying gravity keeps that symmetry and samples few fold patterns: it
+  gave rates near 20%, and a false difference between builds. Jitter the
+  vertices instead.
+
 ## Known limits
 
+- **Speed spikes** on stiff drapes; see
+  [above](#late-speed-spikes-on-stiff-drapes).
 - **Stretch error.** One sweep per substep leaves long-wavelength stretch
   error. The hanging sheet above stretches 2.9% off the pins at the automatic
   22 substeps, against 0.6% at 64. More substeps or iterations reduce it.

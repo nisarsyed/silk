@@ -224,8 +224,9 @@ void sl_world_destroy(sl_world *world);
  * without mutation when the desc is invalid or capacity is short. Rejects
  * out-of-range indices, repeated corners, triangles with area below
  * 1e-12 m^2, non-finite or out-of-domain positions, vertices referenced by
- * no triangle, edges shared by more than two triangles, and vertices beyond
- * the topology bounds. Vertex masses lump density * area / 3 per corner.
+ * no triangle, edges shared by more than two triangles, triangles so thin
+ * that their bending terms overflow, and vertices beyond the topology
+ * bounds. Vertex masses lump density * area / 3 per corner.
  * Velocities start at zero and no vertex is pinned. */
 bool sl_world_cloth_add(sl_world *world, const sl_cloth_desc *desc,
                         uint32_t *cloth);

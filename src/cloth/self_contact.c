@@ -6,10 +6,10 @@
 #include "world_internal.h"
 
 /* Offset Geometric Contact (Chen et al., SIGGRAPH 2025) for cloth-cloth and
- * self contact: detection with the paper's Algorithms 1 and 2 over a
- * spatial hash, conservative displacement bounds that make every solver
- * move intersection-free without CCD, and contact pairs evaluated as vertex
- * stencils (contact.h).
+ * self contact: detection with the paper's Algorithms 1 and 2 over two
+ * BVHs (triangles and edges), conservative displacement bounds that make every
+ * solver move intersection-free without CCD, and contact pairs evaluated as
+ * vertex stencils (contact.h).
  *
  * Bounds extend the paper's Eq. 21 to be translation-relative per cloth.
  * The paper bounds each vertex's absolute displacement by
