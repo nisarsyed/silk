@@ -75,6 +75,12 @@ if(SL_SANDBOX)
     add_subdirectory(examples/sandbox)
 endif()
 
+# Browser demo; needs Emscripten. See examples/web/CMakeLists.txt.
+option(SL_WEB "Build the WebAssembly browser demo" OFF)
+if(SL_WEB)
+    add_subdirectory(examples/web)
+endif()
+
 # Embedders opt in explicitly; default top-level builds can be installed.
 option(SL_INSTALL "Install the static library and public CMake package" ${PROJECT_IS_TOP_LEVEL})
 if(SL_INSTALL)

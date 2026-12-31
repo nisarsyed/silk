@@ -65,6 +65,7 @@ directly as `./build/debug/bin/sl_tests`.
 | `SL_BUILD_TESTS` | On at the top level; off as a subproject | Build and register `sl_tests` |
 | `SL_SANITIZERS` | `OFF` | Enable AddressSanitizer and UndefinedBehaviorSanitizer |
 | `SL_SANDBOX` | `OFF` | Fetch raylib and build the interactive sandbox |
+| `SL_WEB` | `OFF` | Build the WebAssembly browser demo; needs Emscripten |
 | `SL_BUILD_EXAMPLE` | `OFF` | Build the public headless example |
 | `SL_INSTALL` | On at the top level only | Install the static library, headers, and CMake package |
 | `SL_BUILD_BENCH` | `OFF` | Build `sl_bench`, kept separate from CTest |
@@ -104,6 +105,12 @@ use at most the number of performance cores (8 on an M4 Pro).
 
 For a scripted capture, `sandbox --scene 2 --frames 150 --screenshot drape.png`
 runs 150 fixed steps, saves the frame, and exits.
+
+## Browser demo
+
+[examples/web](examples/web/README.md) runs the global solver in a browser, on
+a laptop or a phone: a hanging cloth to pull around with a speed test, and a
+web page that turns to cloth.
 
 ## Deterministic benchmark
 

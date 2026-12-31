@@ -91,6 +91,7 @@ Use this verification matrix:
 | Assertions or `NDEBUG` behavior | Debug and release tests |
 | Memory, arenas, pointers, geometry, or numerics | Debug and sanitizer tests |
 | Sandbox or public headers affecting it | `sandbox` and `sandbox-release` builds |
+| Browser demo | The `web` build and tests, and the page in a browser ([examples/web](examples/web/README.md)) |
 | Documentation only | Check links, commands, and consistency with source files |
 
 ### Continuous integration
@@ -100,7 +101,7 @@ files:
 
 | Tier | When | Jobs |
 | --- | --- | --- |
-| Quick | Pull requests | clang-format; gcc debug tests, consumer checks, and benchmark determinism; clang release tests; asan+ubsan; an MSVC `/W4 /WX` build; the `sandbox-release` build when the sandbox, public headers, or build files change |
+| Quick | Pull requests | clang-format; gcc debug tests, consumer checks, and benchmark determinism; clang release tests; asan+ubsan; an MSVC `/W4 /WX` build; the WebAssembly demo build and tests; the `sandbox-release` build when the sandbox, public headers, or build files change |
 | Full | Pushes to `main`, manual runs, pull requests labelled `full-ci`, and changes to CI itself | All of the above, plus clang debug and gcc release on Linux, macOS, the MSVC test run, and the `sandbox` build |
 
 Changes limited to documentation (`*.md`, `docs/`, the license, issue and pull

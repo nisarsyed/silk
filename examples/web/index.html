@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>silk</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #08090a; --surface: #0f1113; --line: #2b3038;
+    --text: #c6cdd4; --bright: #e2e8ee; --muted: #7e8992; --accent: #6cb8dc;
+    --cloth: #2c6a8c; --cloth-text: #f0f5f8; --cloth-pin: #6cb8dc;
+    --mono: ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace;
+  }
+  [data-theme="light"] {
+    --bg: #f5f8fa; --surface: #e8eef2; --line: #bcc6d0;
+    --text: #303840; --bright: #121820; --muted: #616c75; --accent: #3878a0;
+    --cloth: #7fb4d0; --cloth-text: #0f2734; --cloth-pin: #3878a0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto; max-width: 60rem; padding: 16px;
+    background: var(--bg); color: var(--text);
+    font: 1rem/1.45 system-ui, sans-serif;
+  }
+  header { display: flex; align-items: baseline; gap: 16px; }
+  h1 { margin: 0; font: 700 1.25rem var(--mono); color: var(--bright); }
+  h2 { margin: 40px 0 4px; font-size: 1.15rem; color: var(--bright); }
+  p { margin: 8px 0; max-width: 42rem; }
+  .muted { color: var(--muted); font-size: 0.875rem; }
+  header button { margin-left: auto; }
+  canvas {
+    display: block; width: 100%; aspect-ratio: 5 / 4; max-height: min(62vh, 36rem);
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; }
+  label { display: grid; gap: 4px; font-size: 0.875rem; color: var(--muted); }
+  input, select, button {
+    font: inherit; font-size: 1rem; color: var(--bright); min-height: 44px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+    padding: 0 12px;
+  }
+  select { appearance: none; -webkit-appearance: none; padding-right: 32px;
+    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+      linear-gradient(-45deg, transparent 50%, currentColor 50%);
+    background-size: 6px 6px; background-position: right 18px center, right 12px center;
+    background-repeat: no-repeat; }
+  input[type="range"] { margin: 0; padding: 0; width: 11rem; accent-color: var(--accent); }
+  input[type="text"] { width: 11rem; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; color: var(--muted); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  output, table { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  #live { display: block; margin: 12px 0 0; font-size: 0.875rem; min-height: 1.5em; }
+  .scroll { overflow-x: auto; margin: 16px 0; }
+  table { border-collapse: collapse; font-size: 0.875rem; }
+  th, td { padding: 6px 16px 6px 0; text-align: right; white-space: nowrap; }
+  th { color: var(--muted); font-weight: 400; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child, th:last-child, td:last-child { text-align: left; }
+  textarea {
+    width: 100%; height: 11rem; font: 0.8rem/1.4 var(--mono); color: var(--text);
+    background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px;
+  }
+  [hidden] { display: none !important; }
+</style>
+<script>
+  if (matchMedia('(prefers-color-scheme: light)').matches) {
+    document.documentElement.dataset.theme = 'light';
+  }
+</script>
+</head>
+<body>
+<header>
+  <h1>silk</h1>
+  <button id="theme" type="button">Light or dark</button>
+</header>
+
+<canvas id="cloth" role="img" aria-label="A hanging cloth with text printed on it"></canvas>
+<p id="problem" role="alert" hidden></p>
+<p class="muted">Drag the cloth to pull it. Tap a pin along the top to let it go, and tap it again to catch the cloth.</p>
+
+<div class="controls">
+  <label>Text on the cloth <input id="text" type="text" maxlength="24" autocomplete="off"></label>
+  <label>Wind <input id="wind" type="range" min="0" max="6" step="0.1"></label>
+  <label>Detail
+    <select id="cells">
+      <option value="auto">Automatic</option>
+      <option value="32">Low (693 points)</option>
+      <option value="48">Medium (1,519 points)</option>
+      <option value="64">High (2,665 points)</option>
+      <option value="96">Very high (5,917 points)</option>
+      <option value="128">Highest (10,449 points)</option>
+    </select>
+  </label>
+  <button id="reset" type="button">Hang it again</button>
+</div>
+<output id="live" for="cells wind"></output>
+
+<h2>Speed test</h2>
+<p>Times a swinging sheet at several sizes on this device. A frame at 60 per second lasts 16.7 ms, and drawing needs some of that too. It takes up to a minute on a phone; keep this page open.</p>
+<button id="run" type="button" disabled>Run speed test</button>
+<div class="scroll" id="results" hidden>
+  <table>
+    <thead><tr><th>Cloth</th><th>Usual step</th><th>Slowest</th><th>Frame used</th><th>Result code</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</div>
+<div id="share" hidden>
+  <p>Copy this and send it back:</p>
+  <textarea readonly aria-label="Speed test results"></textarea>
+  <button id="copy" type="button">Copy results</button>
+</div>
+
+<script type="module">
+  import { mount, speedTest, median } from './silk.js';
+
+  const $ = (id) => document.getElementById(id);
+  const query = new URLSearchParams(location.search);
+  const text = query.get('text') ?? 'silk';
+  const sizes = [...$('cells').options].map((option) => Number(option.value)).filter(Boolean);
+  const wanted = Number(query.get('cells'));
+  const cells = sizes.includes(wanted) ? wanted : 'auto';
+
+  $('theme').onclick = () => {
+    const root = document.documentElement;
+    root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
+  };
+
+  try {
+    const cloth = await mount($('cloth'), { text, cells });
+    window.cloth = cloth;
+    $('text').value = text;
+    $('wind').value = cloth.wind;
+    $('cells').value = String(cells);
+    $('text').oninput = (event) => { cloth.text = event.target.value; };
+    $('wind').oninput = (event) => { cloth.wind = Number(event.target.value); };
+    $('cells').onchange = (event) => {
+      const { value } = event.target;
+      cloth.resize(value === 'auto' ? value : Number(value));
+    };
+    $('reset').onclick = () => cloth.reset();
+    setInterval(() => {
+      const { steps, frames } = cloth.stats;
+      if (cloth.asleep && !document.hidden) {
+        $('live').textContent = 'At rest, using no power.';
+      } else if (frames.length > 30) {
+        const mean = steps.reduce((a, b) => a + b, 0) / steps.length;
+        $('live').textContent =
+          `${Math.round(1000 / median(frames))} frames per second, ${mean.toFixed(2)} ms per step, ${cloth.vertices.toLocaleString()} points`;
+      }
+    }, 500);
+
+    $('run').disabled = false;
+    $('run').onclick = async () => {
+      const body = $('results').querySelector('tbody');
+      const live = cloth.stats;
+      $('run').disabled = true;
+      // The frame rate below needs a second or so of frames.
+      for (let k = 0; k < 20 && !cloth.asleep && live.frames.length < 90; k++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const report = [
+        `silk speed test, ${new Date().toISOString().slice(0, 16)}Z`,
+        navigator.userAgent,
+        `${location.protocol} page, ${isSecureContext ? 'secure' : 'NOT secure'}`,
+        `screen ${innerWidth}x${innerHeight} at ${devicePixelRatio}x, ${navigator.hardwareConcurrency ?? '?'} cores`,
+        live.frames.length < 90 ? 'playing: not measured'
+          : `playing at ${cloth.cells}: ${(1000 / median(live.frames)).toFixed(0)} fps`,
+      ];
+      body.textContent = '';
+      $('results').hidden = false;
+      $('share').hidden = true;
+      cloth.pause();
+      try {
+        const scenes = [
+          [32, 'global'], [48, 'global'], [64, 'global'], [96, 'global'],
+          [128, 'global'], [32, 'vbd'], [64, 'vbd'],
+        ];
+        const nameOf = ([size, solver]) => `${size}×${size}${solver === 'vbd' ? ', old solver' : ''}`;
+        const announce = () => {
+          const next = scenes[body.rows.length];
+          if (next) $('run').textContent = `Testing ${nameOf(next)}…`;
+        };
+        announce();
+        await speedTest(scenes, (r) => {
+          const values = [
+            nameOf([r.cells, r.solver]), `${r.ms.toFixed(2)} ms`, `${r.worst.toFixed(2)} ms`,
+            `${Math.round((100 * r.ms) / (1000 / 60))}%`, r.hash,
+          ];
+          const row = body.insertRow();
+          for (const value of values) row.insertCell().textContent = value;
+          report.push(values.join('  '));
+          announce();
+        });
+      } catch (error) {
+        report.push(`stopped: ${error.message}`);
+      }
+      cloth.resume();
+      $('run').disabled = false;
+      $('run').textContent = 'Run speed test again';
+      $('share').querySelector('textarea').value = report.join('\n');
+      $('share').hidden = false;
+    };
+    $('copy').onclick = async () => {
+      const area = $('share').querySelector('textarea');
+      area.select();
+      // The clipboard API needs https; over a local network, fall back.
+      try { await navigator.clipboard.writeText(area.value); }
+      catch { document.execCommand('copy'); }
+      $('copy').textContent = 'Copied';
+      setTimeout(() => { $('copy').textContent = 'Copy results'; }, 1500);
+    };
+  } catch (error) {
+    $('cloth').hidden = true;
+    $('problem').hidden = false;
+    $('problem').textContent = `The cloth could not start: ${error.message}`;
+    throw error;
+  }
+</script>
+</body>
+</html>
