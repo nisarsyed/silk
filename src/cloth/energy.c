@@ -167,18 +167,6 @@ float sl_bend_energy(const sl_vec3 x[4], const float weight[4], float scale,
     return 0.5f * stiffness * scale * sl_vec3_length_sq(sum);
 }
 
-void sl_bend_vertex(const sl_vec3 x[4], const float weight[4], float scale,
-                    float stiffness, uint32_t slot, sl_vec3 *gradient,
-                    float *hessian)
-{
-    SL_ASSERT(slot < 4u);
-    SL_ASSERT(gradient != NULL);
-    SL_ASSERT(hessian != NULL);
-    const float k = stiffness * scale * weight[slot];
-    *gradient = sl_vec3_scale(sl_bend_sum(x, weight), k);
-    *hessian = k * weight[slot];
-}
-
 static float sl_round_distance(sl_vec3 center, float radius, sl_vec3 p,
                                sl_vec3 *normal)
 {

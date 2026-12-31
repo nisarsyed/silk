@@ -90,6 +90,65 @@ static uint32_t sl_mesh_color(sl_world_state *s, uint32_t v0, uint32_t n)
     return color_count;
 }
 
+/* Neighbours in one vertex's bending row. Each of its at most
+ * SL_VERTEX_TRIANGLE_COUNT_MAX triangles brings two ring vertices, and one
+ * wing across the edge opposite the vertex. */
+#define SL_BEND_ROW_COUNT_MAX (3u * SL_VERTEX_TRIANGLE_COUNT_MAX)
+
+/* Builds the bending rows (see bend_row_weight) of vertices [v0, v0 + n)
+ * from their stencils, neighbours in order of first appearance. Entry v0 of
+ * the offsets is the previous cloth's end and is never written. Returns
+ * false when an entry is not finite. */
+static bool sl_mesh_bend_rows(sl_world_state *s, uint32_t v0, uint32_t n)
+{
+    uint32_t at = s->bend_row_offset[v0];
+    for (uint32_t i = v0; i < v0 + n; i++) {
+        uint32_t neighbour[SL_BEND_ROW_COUNT_MAX];
+        double weight[SL_BEND_ROW_COUNT_MAX];
+        double diagonal = 0.0;
+        uint32_t count = 0;
+        for (uint32_t r = s->vertex_bend_offset[i];
+             r < s->vertex_bend_offset[i + 1u]; r++) {
+            const uint32_t b = s->vertex_bend[r] / 4u;
+            const double own = (double)s->bend_scale[b] *
+                               (double)s->bend_weight[s->vertex_bend[r]];
+            for (uint32_t k = 4u * b; k < 4u * b + 4u; k++) {
+                const double q = own * (double)s->bend_weight[k];
+                if (k == s->vertex_bend[r]) {
+                    diagonal += q;
+                    continue;
+                }
+                uint32_t j = 0;
+                while (j < count && neighbour[j] != s->bend_index[k]) {
+                    j++;
+                }
+                if (j == count) {
+                    SL_ASSERT(count < SL_BEND_ROW_COUNT_MAX);
+                    neighbour[count] = s->bend_index[k];
+                    weight[count] = 0.0;
+                    count++;
+                }
+                weight[j] += q;
+            }
+        }
+        SL_ASSERT(at + count <= 4u * s->bend_capacity);
+        for (uint32_t j = 0; j < count; j++) {
+            s->bend_row_vertex[at + j] = neighbour[j];
+            s->bend_row_weight[at + j] = (float)weight[j];
+            if (!sl_is_finite(s->bend_row_weight[at + j])) {
+                return false;
+            }
+        }
+        s->bend_row_diagonal[i] = (float)diagonal;
+        if (!sl_is_finite(s->bend_row_diagonal[i])) {
+            return false;
+        }
+        at += count;
+        s->bend_row_offset[i + 1u] = at;
+    }
+    return true;
+}
+
 /* sigma_max of a committed cloth: per vertex, the trace of its rest
  * elastic Hessian block over 3 m. At rest F is an isometry and G = 0, so a
  * membrane corner contributes A |w|^2 (3 mu + lambda) and a bending slot
@@ -286,6 +345,9 @@ bool sl_world_cloth_add(sl_world *world, const sl_cloth_desc *desc,
         }
     }
 
+    if (!sl_mesh_bend_rows(s, v0, n)) {
+        return false;
+    }
     const uint32_t color_count = sl_mesh_color(s, v0, n);
     if (color_count == 0u) {
         return false;

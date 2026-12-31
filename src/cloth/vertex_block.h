@@ -19,6 +19,25 @@ static inline sl_vec3 sl_position_clamp(sl_vec3 p)
                         sl_clamp(p.z, -m, m));
 }
 
+/* Bending gradient at vertex i, at position x, per unit of bending stiffness
+ * (1/m). The energy is quadratic with constant rest weights, so the gradient
+ * is linear in the positions: one precomputed row over i's neighbours (see
+ * bend_row_weight) replaces a pass over its stencils. The row sums to zero,
+ * so it acts on differences from x, which removes absolute-position
+ * cancellation. */
+static inline sl_vec3 sl_bend_row_sum(const sl_world_state *s, uint32_t i,
+                                      sl_vec3 x)
+{
+    sl_vec3 sum = sl_vec3_zero();
+    for (uint32_t r = s->bend_row_offset[i]; r < s->bend_row_offset[i + 1u];
+         r++) {
+        sum = sl_vec3_mul_add(
+            sum, sl_vec3_sub(s->position[s->bend_row_vertex[r]], x),
+            s->bend_row_weight[r]);
+    }
+    return sum;
+}
+
 /* One VBD block update of vertex i: a Newton step on the incremental
  * potential restricted to x_i. Returns the new position (x_i itself when
  * the block is singular); the caller stores it. Writes only s->contact[i],
@@ -54,20 +73,10 @@ static inline sl_vec3 sl_vertex_block(sl_world_state *s,
     }
 
     if (rec->bending_stiffness > 0.0f) {
-        for (uint32_t r = s->vertex_bend_offset[i];
-             r < s->vertex_bend_offset[i + 1u]; r++) {
-            const uint32_t b = s->vertex_bend[r] / 4u;
-            const uint32_t slot = s->vertex_bend[r] % 4u;
-            const uint32_t *idx = s->bend_index + 4u * b;
-            const sl_vec3 xs[4] = { s->position[idx[0]], s->position[idx[1]],
-                                    s->position[idx[2]], s->position[idx[3]] };
-            sl_vec3 gradient;
-            float block;
-            sl_bend_vertex(xs, s->bend_weight + 4u * b, s->bend_scale[b],
-                           rec->bending_stiffness, slot, &gradient, &block);
-            force = sl_vec3_sub(force, gradient);
-            hessian = sl_mat3_add(hessian, sl_mat3_diagonal(block));
-        }
+        const float k = rec->bending_stiffness;
+        force = sl_vec3_mul_add(force, sl_bend_row_sum(s, i, x), -k);
+        hessian =
+            sl_mat3_add(hessian, sl_mat3_diagonal(k * s->bend_row_diagonal[i]));
     }
 
     /* Contacts: penalty energy k / 2 * depth^2 along the collider normal.

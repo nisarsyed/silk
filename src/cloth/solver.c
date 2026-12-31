@@ -285,15 +285,12 @@ static void sl_solver_sweep_blocks(sl_world_state *s, float h)
  * vertex blocks was measured to do the opposite: it stiffens the blocks,
  * slows convergence, and unconverged substeps then gained energy.
  *
- * Serial, in ascending edge order, on purpose. Consecutive edges share
- * vertices, so one pass carries the damping along chains across the whole
- * sheet and suppresses long waves. Edge coloring would make the pass
- * parallel, but in color order a pass reaches only a few edges: the 1.2 m
- * stiff drape (tests/test_solver.c, sphere_drape_outside) then gained
- * kinetic energy from unconverged substeps faster than damping removed it,
- * its hanging skirt flapped at up to 24 m/s instead of settling under
- * 1.5 m/s, and the test failed on x86-64. Every impulse still removed
- * energy; there was simply far less damping per pass. */
+ * Serial, in ascending edge order. Consecutive edges share vertices, so one
+ * pass carries the damping along chains across the whole sheet; in edge
+ * color order, which would run in parallel, a pass reaches only a few edges.
+ * Color order was rejected after a stiff drape flapped at 24 m/s, but the
+ * serial order does that too in some runs: the choice is open
+ * (docs/solver.md, "Edge damping stays serial"). */
 static void sl_solver_damp(sl_world_state *s, const sl_cloth_record *rec,
                            float h)
 {

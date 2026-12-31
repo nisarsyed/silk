@@ -300,31 +300,65 @@ static void test_broad_phase_finds_every_near_triangle(void)
     sl_world_destroy(&world);
 }
 
-/* Segment-triangle crossing (Moller-Trumbore), endpoints excluded. */
+/* Six times the signed volume of tetrahedron (a, b, c, d), in double: float
+ * differences are exact there, so only the products round. */
+static double sl_volume(sl_vec3 a, sl_vec3 b, sl_vec3 c, sl_vec3 d)
+{
+    const double bx = (double)b.x - (double)a.x;
+    const double by = (double)b.y - (double)a.y;
+    const double bz = (double)b.z - (double)a.z;
+    const double cx = (double)c.x - (double)a.x;
+    const double cy = (double)c.y - (double)a.y;
+    const double cz = (double)c.z - (double)a.z;
+    const double dx = (double)d.x - (double)a.x;
+    const double dy = (double)d.y - (double)a.y;
+    const double dz = (double)d.z - (double)a.z;
+    return bx * (cy * dz - cz * dy) - by * (cx * dz - cz * dx) +
+           bz * (cx * dy - cy * dx);
+}
+
+/* Segment pq properly crosses triangle abc: p and q lie strictly on
+ * opposite sides of the plane, and the line pq passes strictly inside all
+ * three edges. A float ray-triangle test was used before; it reported a
+ * crossing between a nearly coplanar edge and triangle 0.2 m apart. */
 static bool sl_segment_crosses(sl_vec3 p, sl_vec3 q, sl_vec3 a, sl_vec3 b,
                                sl_vec3 c)
 {
-    const sl_vec3 e1 = sl_vec3_sub(b, a);
-    const sl_vec3 e2 = sl_vec3_sub(c, a);
-    const sl_vec3 d = sl_vec3_sub(q, p);
-    const sl_vec3 h = sl_vec3_cross(d, e2);
-    const float det = sl_vec3_dot(e1, h);
-    if (sl_abs(det) < 1e-14f) {
+    const double above = sl_volume(p, a, b, c);
+    const double below = sl_volume(q, a, b, c);
+    if (!((above > 0.0 && below < 0.0) || (above < 0.0 && below > 0.0))) {
         return false;
     }
-    const float f = 1.0f / det;
-    const sl_vec3 o = sl_vec3_sub(p, a);
-    const float u = f * sl_vec3_dot(o, h);
-    if (u < 0.0f || u > 1.0f) {
-        return false;
-    }
-    const sl_vec3 r = sl_vec3_cross(o, e1);
-    const float w = f * sl_vec3_dot(d, r);
-    if (w < 0.0f || u + w > 1.0f) {
-        return false;
-    }
-    const float t = f * sl_vec3_dot(e2, r);
-    return t > 0.0f && t < 1.0f;
+    const double ab = sl_volume(p, q, a, b);
+    const double bc = sl_volume(p, q, b, c);
+    const double ca = sl_volume(p, q, c, a);
+    return (ab > 0.0 && bc > 0.0 && ca > 0.0) ||
+           (ab < 0.0 && bc < 0.0 && ca < 0.0);
+}
+
+static void test_segment_crossing_check(void)
+{
+    const sl_vec3 a = sl_vec3_make(0.0f, 0.0f, 0.0f);
+    const sl_vec3 b = sl_vec3_make(1.0f, 0.0f, 0.0f);
+    const sl_vec3 c = sl_vec3_make(0.0f, 1.0f, 0.0f);
+    const sl_vec3 over = sl_vec3_make(0.2f, 0.2f, 1e-6f);
+    const sl_vec3 under = sl_vec3_make(0.3f, 0.3f, -1e-6f);
+    /* Through the inside, either way and with either winding. */
+    SL_EXPECT(sl_segment_crosses(over, under, a, b, c));
+    SL_EXPECT(sl_segment_crosses(under, over, a, b, c));
+    SL_EXPECT(sl_segment_crosses(over, under, a, c, b));
+    /* Stops short of the plane, or passes outside the triangle. */
+    SL_EXPECT(
+        !sl_segment_crosses(over, sl_vec3_make(0.3f, 0.3f, 1e-7f), a, b, c));
+    SL_EXPECT(!sl_segment_crosses(sl_vec3_make(0.9f, 0.9f, 1.0f),
+                                  sl_vec3_make(0.9f, 0.9f, -1.0f), a, b, c));
+    /* The false positive: an edge and a triangle 0.2 m apart within one
+     * nearly flat sheet, from the stacked-sheets scene. */
+    SL_EXPECT(!sl_segment_crosses(sl_vec3_make(0.0f, 0.2944697f, -0.32f),
+                                  sl_vec3_make(-0.08f, 0.2944697f, -0.24f),
+                                  sl_vec3_make(-0.32f, 0.2944893f, -0.08f),
+                                  sl_vec3_make(-0.24f, 0.2944697f, -0.08f),
+                                  sl_vec3_make(-0.32f, 0.2944697f, 0.0f)));
 }
 
 /* Edges crossing non-incident triangles anywhere in the world. */
@@ -456,12 +490,32 @@ static void test_self_contact_is_deterministic(void)
     SL_EXPECT(sl_stack_hash(NULL) == sl_stack_hash(NULL));
 }
 
+/* Contact pairs that join two vertices of one color, the case the buffered
+ * sweep exists for. color_scratch keeps the colors after the cloth add. */
+static uint32_t sl_same_color_pairs(const sl_world_state *s)
+{
+    uint32_t count = 0;
+    for (uint32_t k = 0; k < s->pair_count; k++) {
+        const sl_contact_pair *p = &s->pairs[k];
+        bool same = false;
+        for (uint32_t i = 0; i < p->count; i++) {
+            for (uint32_t j = i + 1u; j < p->count; j++) {
+                same = same || s->color_scratch[p->vertex[i]] ==
+                                   s->color_scratch[p->vertex[j]];
+            }
+        }
+        count += same ? 1u : 0u;
+    }
+    return count;
+}
+
 /* One 0.6 m sheet folded in half along z: the far half lies mirrored 6 mm
  * above the near half, inside the 8 mm contact radius, so the cloth
  * touches itself from the first step and contact pairs join vertices of
- * one cloth, some of the same color (up to 90 pairs; bending reopens the
- * fold within 30 steps). It falls onto the ground. Solving the
- * self-contact sweep in place makes the scrambled run differ. */
+ * one cloth, some of the same color (at least 30 such pairs at the peak in
+ * every build tried; bending reopens the fold within 30 steps). It falls onto
+ * the ground. Solving the self-contact sweep in place makes the scrambled run
+ * differ. */
 static uint64_t sl_fold_hash(sl_test_scramble *scramble)
 {
     sl_world world = { 0 };
@@ -495,14 +549,13 @@ static uint64_t sl_fold_hash(sl_test_scramble *scramble)
                                  sl_vec3_make(0.0f, 1.0f, 0.0f), 0.0f, 0.5f };
     uint32_t id = 0;
     (void)sl_world_collider_add(&world, &ground, &id);
-    uint32_t pairs_max = 0;
+    uint32_t same_color_max = 0;
     for (uint32_t k = 0; k < 30u; k++) {
         sl_world_step(&world, 1.0f / 60.0f);
-        const uint32_t pairs = sl_world_stats_get(&world).self_contact_count;
-        pairs_max = (pairs > pairs_max) ? pairs : pairs_max;
+        const uint32_t pairs = sl_same_color_pairs(world.state);
+        same_color_max = (pairs > same_color_max) ? pairs : same_color_max;
     }
-
-    SL_EXPECT(pairs_max > 50u);
+    SL_EXPECT(same_color_max > 10u);
     const uint64_t hash = sl_test_world_hash(&world);
     sl_world_destroy(&world);
     return hash;
@@ -1000,6 +1053,7 @@ static const sl_test_case k_cases[] = {
     { "contact_energy_two_stage", test_contact_energy_two_stage },
     { "flat_sheet_no_self_repulsion", test_flat_sheet_does_not_repel_itself },
     { "broad_phase_complete", test_broad_phase_finds_every_near_triangle },
+    { "segment_crossing_check", test_segment_crossing_check },
     { "stacked_sheets_never_intersect", test_stacked_sheets_never_intersect },
     { "bounds_allow_rigid_motion", test_bounds_allow_rigid_motion },
     { "self_contact_deterministic", test_self_contact_is_deterministic },

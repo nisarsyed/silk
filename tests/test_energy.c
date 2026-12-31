@@ -2,6 +2,7 @@
 #include "fixture.h"
 #include "silk_test.h"
 #include "suites.h"
+#include "vertex_block.h"
 #include "world_internal.h"
 
 static sl_vec3 sl_rand_vec3(uint32_t *seed, float lo, float hi)
@@ -226,38 +227,107 @@ static void test_bend_weights_annihilate_affine_images(void)
     SL_EXPECT(sl_bend_energy(y, w, scale, 1.0f) > 1e-3f);
 }
 
-static void test_bend_gradient_matches_finite_difference(void)
+/* Bending energy of the stencils touching vertex i, per unit stiffness. */
+static double sl_bend_energy_around(const sl_world_state *s, uint32_t i)
+{
+    double energy = 0.0;
+    for (uint32_t r = s->vertex_bend_offset[i];
+         r < s->vertex_bend_offset[i + 1u]; r++) {
+        const uint32_t b = s->vertex_bend[r] / 4u;
+        const uint32_t *idx = s->bend_index + 4u * b;
+        const sl_vec3 x[4] = { s->position[idx[0]], s->position[idx[1]],
+                               s->position[idx[2]], s->position[idx[3]] };
+        energy += (double)sl_bend_energy(x, s->bend_weight + 4u * b,
+                                         s->bend_scale[b], 1.0f);
+    }
+    return energy;
+}
+
+/* Adds a flat 1 m sheet of cells x cells whose inner vertices are moved in
+ * the plane, so that no two stencils are alike. */
+static bool sl_add_irregular_sheet(sl_world *world, uint32_t cells,
+                                   uint32_t *seed)
+{
+    sl_test_grid g =
+        sl_test_grid_make(sl_vec3_zero(), sl_vec3_make(1.0f, 0.0f, 0.0f),
+                          sl_vec3_make(0.0f, 1.0f, 0.0f), cells, cells);
+    const float reach = 0.25f / (float)cells;
+    for (uint32_t i = 0; i < g.vertex_count; i++) {
+        g.positions[i].x += sl_test_randf(seed, -reach, reach);
+        g.positions[i].y += sl_test_randf(seed, -reach, reach);
+    }
+    sl_cloth_desc d = sl_test_cloth_desc();
+    d.positions = g.positions;
+    d.vertex_count = g.vertex_count;
+    d.indices = g.indices;
+    d.triangle_count = g.triangle_count;
+    uint32_t cloth = 0;
+    const bool ok = sl_world_cloth_add(world, &d, &cloth);
+    sl_test_grid_free(&g);
+    return ok;
+}
+
+/* The solver's bending rows are the gradient and Hessian of the stencil
+ * energy, for every vertex of two cloths with a rejected one between. */
+static void test_bend_rows_match_finite_difference(void)
 {
     uint32_t seed = 0xE0000006u;
-    sl_vec3 rest[4];
-    sl_flat_stencil(rest);
+    sl_world world = { 0 };
+    const sl_world_config c = sl_test_config(256u, 512u);
+    SL_EXPECT(sl_world_init(&world, &c));
+    SL_EXPECT(sl_add_irregular_sheet(&world, 7u, &seed));
+
+    /* A pair of slivers 1 km long and 4 fm high: valid areas and finite
+     * weights, but scale * weight^2 overflows. */
+    const sl_vec3 sliver[4] = { sl_vec3_make(0.0f, 0.0f, 0.0f),
+                                sl_vec3_make(1000.0f, 0.0f, 0.0f),
+                                sl_vec3_make(500.0f, 4.0e-15f, 0.0f),
+                                sl_vec3_make(500.0f, -4.0e-15f, 0.0f) };
+    const uint32_t sliver_index[6] = { 0u, 1u, 2u, 1u, 0u, 3u };
     float w[4];
     float scale;
-    SL_EXPECT(sl_bend_rest(rest, w, &scale));
-    const float d = 1e-3f;
-    for (int trial = 0; trial < 20; trial++) {
-        sl_vec3 x[4];
-        for (uint32_t k = 0; k < 4u; k++) {
-            x[k] = sl_vec3_add(rest[k], sl_rand_vec3(&seed, -0.2f, 0.2f));
-        }
-        for (uint32_t k = 0; k < 4u; k++) {
-            sl_vec3 g;
-            float h;
-            sl_bend_vertex(x, w, scale, 0.7f, k, &g, &h);
-            SL_EXPECT_NEAR(h, 0.7f * scale * w[k] * w[k], 1e-6f);
-            for (uint32_t axis = 0; axis < 3u; axis++) {
-                sl_vec3 p[4] = { x[0], x[1], x[2], x[3] };
-                sl_vec3 m[4] = { x[0], x[1], x[2], x[3] };
-                p[k] = sl_vec3_bump(p[k], axis, d);
-                m[k] = sl_vec3_bump(m[k], axis, -d);
-                const double fd = ((double)sl_bend_energy(p, w, scale, 0.7f) -
-                                   (double)sl_bend_energy(m, w, scale, 0.7f)) /
-                                  (2.0 * (double)d);
-                SL_EXPECT_NEAR(sl_vec3_component(g, axis), fd,
-                               1e-3 + 1e-2 * fabs(fd));
-            }
+    SL_EXPECT(sl_bend_rest(sliver, w, &scale));
+    sl_cloth_desc bad = sl_test_cloth_desc();
+    bad.positions = sliver;
+    bad.vertex_count = 4u;
+    bad.indices = sliver_index;
+    bad.triangle_count = 2u;
+    uint32_t cloth = 7u;
+    SL_EXPECT(!sl_world_cloth_add(&world, &bad, &cloth));
+    SL_EXPECT_INT_EQ(cloth, 7u);
+    SL_EXPECT_INT_EQ(sl_world_stats_get(&world).cloth_count, 1u);
+
+    SL_EXPECT(sl_add_irregular_sheet(&world, 5u, &seed));
+    sl_world_state *s = world.state;
+    SL_EXPECT_INT_EQ(s->vertex_count, 64u + 36u);
+    for (uint32_t i = 0; i < s->vertex_count; i++) {
+        s->position[i] =
+            sl_vec3_add(s->position[i], sl_rand_vec3(&seed, -0.2f, 0.2f));
+    }
+    /* The energy is quadratic, so central differences have no truncation
+     * error and a large step only reduces rounding. */
+    const float d = 0.05f;
+    for (uint32_t i = 0; i < s->vertex_count; i++) {
+        const sl_vec3 x = s->position[i];
+        const sl_vec3 g = sl_bend_row_sum(s, i, x);
+        const double middle = sl_bend_energy_around(s, i);
+        for (uint32_t axis = 0; axis < 3u; axis++) {
+            s->position[i] = sl_vec3_bump(x, axis, d);
+            const double above = sl_bend_energy_around(s, i);
+            s->position[i] = sl_vec3_bump(x, axis, -d);
+            const double below = sl_bend_energy_around(s, i);
+            s->position[i] = x;
+            const double step = (double)d;
+            const double slope = (above - below) / (2.0 * step);
+            const double curve = (above - 2.0 * middle + below) / (step * step);
+            const double noise = 1e-5 * (above + below) / step;
+            SL_EXPECT_NEAR(sl_vec3_component(g, axis), slope, noise + 1e-3);
+            SL_EXPECT_NEAR(s->bend_row_diagonal[i], curve,
+                           2.0 * noise / step + 1e-3);
+            SL_EXPECT(curve > 0.0);
         }
     }
+    sl_world_destroy(&world);
 }
 
 static void test_bend_cylinder_matches_plate_energy(void)
@@ -347,7 +417,7 @@ static const sl_test_case k_cases[] = {
     { "membrane_hessian_psd_compressed",
       test_membrane_hessian_is_psd_under_compression },
     { "bend_affine_images_free", test_bend_weights_annihilate_affine_images },
-    { "bend_gradient_fd", test_bend_gradient_matches_finite_difference },
+    { "bend_rows_fd", test_bend_rows_match_finite_difference },
     { "bend_cylinder_plate_energy", test_bend_cylinder_matches_plate_energy },
     { "collider_distances", test_collider_distances },
 };

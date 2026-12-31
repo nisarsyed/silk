@@ -31,6 +31,11 @@ static size_t sl_world_layout(sl_world_state *s, unsigned char *base)
     SL_TAKE(vertex_triangle, 3u * t);
     SL_TAKE(vertex_bend_offset, v + 1u);
     SL_TAKE(vertex_bend, 4u * b);
+    /* 4b >= 6T entries always suffice; see bend_row_weight. */
+    SL_TAKE(bend_row_offset, v + 1u);
+    SL_TAKE(bend_row_vertex, 4u * b);
+    SL_TAKE(bend_row_weight, 4u * b);
+    SL_TAKE(bend_row_diagonal, v);
     SL_TAKE(triangle_index, 3u * t);
     SL_TAKE(triangle_rest, 4u * t);
     SL_TAKE(triangle_area, t);
