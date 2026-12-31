@@ -1,6 +1,6 @@
 # Silk — Roadmap
 
-This is a living document, updated as milestones land. It records direction,
+This is a living document, updated as stages land. It records direction,
 not dates or commitments. Engineering principles and contribution policy live
 in [CONTRIBUTING.md](CONTRIBUTING.md). The solver's design evidence lives in
 [docs/solver.md](docs/solver.md).
@@ -31,8 +31,9 @@ thousands of elements in real time on a laptop-class CPU and in a browser.
 
 **Status:** 0.1.0 is a 3D cloth engine: the VBD cloth solver (Milestone 1),
 Offset Geometric Contact for self and cloth–cloth contact (Milestone 2), and
-deterministic threading. Rigid bodies have collision detection and a chosen
-solver, but no public API.
+deterministic threading. A second, global cloth solver is available for
+contact-free cloth and is meant to replace VBD (stage 1 below). Rigid bodies
+have collision detection and a chosen solver, but no public API.
 
 Silk was an unreleased 2D rigid-body engine through 0.4.0. In October 2026 it
 was rewritten from scratch as a 3D engine on the same engineering baseline,
@@ -67,7 +68,7 @@ browser work is archived at the `archive/wasm-2d*` tags.
 | Toolchain | GCC and Clang on Linux CI; Clang on macOS CI; MSVC on Windows CI; warnings are errors in the core |
 | Dependencies | None in the core; raylib 6.0 only for the sandbox |
 | API | `sl_` prefix, snake_case; SoA state; one arena allocated at init |
-| Simulation | Fixed timestep; block descent on the variational implicit-Euler energy; substeps chosen from stiffness; deterministic for a fixed call sequence on a given platform and build |
+| Simulation | Fixed timestep; the variational implicit-Euler energy, minimized by block descent with substeps chosen from stiffness, or by the global solver; deterministic for a fixed call sequence on a given platform and build |
 | Tests | Hand-rolled framework (`tests/silk_test.h`) integrated with CTest; deterministic seeded PRNGs only |
 | License | MIT |
 
@@ -95,78 +96,89 @@ browser work is archived at the `archive/wasm-2d*` tags.
 - [x] Velocity-level Coulomb friction for self contact
 - [x] Sandbox: self contact in every scene, a pile of three sheets, one step per frame at most, and a self-contact toggle; benchmark pile scene
 
-## Next
-
-Milestone numbers are names, not an order. The order of work is:
-
-| Order | Milestone | Done when |
-| --- | --- | --- |
-| 1 | 3 — Performance | Closing: one item left |
-| 2 | 8 — Deterministic everywhere | GCC, Clang, MSVC and WebAssembly give one hash; restoring a snapshot and replaying is bitwise identical |
-| 3 | 9 — Contact | No crossings with fast pins and moving colliders; at most half of today's 6.6 detections per step in the pile, averaged over perturbed runs |
-| 4 | 5 — Demo | Anyone can check in a browser that its hash matches the native one |
-| 5 | 10 — Convergence | The 64×64 curtain at 17 substeps or fewer (68 today) with no more stretch and no energy gain |
-| 6 | 4 — Rigid bodies | Boxes land on cloth and are carried by it without passing through |
-| 7 | 11 — Validation | Published error against measured fabric, with scripts that reproduce it |
-
-Contact comes before rigid bodies because colliders are penalty-only today: a
-rigid body pressed hard enough would pass through cloth.
-
 ### Milestone 3 — Performance
-
-Make what exists fast, in a form the future core can reuse.
 
 - [x] Deterministic threading through a host-supplied `parallel_for`: colored sweeps and per-vertex substep work, bitwise identical for any thread count (2.0× on the 64×64 curtain with 8 threads, now limited by serial damping)
 - [x] Precomputed bending rows: the quadratic bending energy has constant coefficients, so each vertex reads one row instead of its stencils, 1.4–1.5× faster without self contact on one thread ([docs/solver.md](docs/solver.md#precomputed-bending-rows))
-- [ ] Parallel edge damping: about a sixth of the serial step, and more of the threaded one. Color order was rejected after one unstable drape, but over 340 jittered runs each it was no less stable than the serial order ([docs/solver.md](docs/solver.md#edge-damping-stays-serial)). Decide it again on more scenes.
 - [x] Cheaper dense piles: self-contact detection runs in parallel chunks merged in a fixed order, bitwise identical to serial (the 30×30 pile from 1.2× to 3.9× on 8 threads, 56.8 to 14.7 ms per step). Fewer redetections had no safe headroom: the pile never settles, and held vertices are nearly all in real proximity ([docs/solver.md](docs/solver.md#parallel-detection))
 - [x] SIMD for the membrane kernel: measured, not adopted. Batches of 4 and 8 in portable C ran 1.1–1.3× as fast as the scalar kernel on an M4 Pro, on a kernel that is only part of the step.
 - [x] Faster CI: change-aware quick and full tiers, and optimized debug and sanitizer builds
 - [x] Contact debug drawing in the sandbox: self-contact pairs by kind, vertices held at their bounds, and collider contacts, through a small read-only diagnostics query (`sl_world_self_contacts`, `sl_world_vertex_flags`)
 
-### Milestone 8 — Deterministic everywhere
+## Next
 
-Turn determinism per platform into determinism across platforms, and make it
-useful for replay and rollback.
+Speed comes first: silk has to be good to use, and smooth in a browser on a
+laptop or a phone. Kernel tuning alone cannot give that, so the global solver
+comes before everything else.
+
+| Stage | Work | Done when |
+| --- | --- | --- |
+| 1 | The global solver in silk, behind a config option, for cloth without contact (#137) | It matches the prototype's speed and accuracy in silk's own tests and benchmark |
+| 2 | Browser check (#138) | Frame times on a real laptop and phone are known, and what cloth size stays smooth |
+| 3 | First website demo, such as a name printed on cloth | Live, and smooth on both |
+| 4 | Contact in the global solver (#139) | At least as good as VBD on every scene, the pile included; VBD is then removed |
+| 5 | Identical results everywhere, with save and restore (#141) | One hash across GCC, Clang, MSVC and WebAssembly |
+| 6 | Showcase demo: a hash check and replay links | Anyone can verify a run in their own browser |
+| 7 | Rigid bodies, then validation against real fabric | Boxes land on cloth and are carried by it; published error against measured fabric |
+
+### Stage 1 — Global solver
+
+- [x] Prototype: L-BFGS on the same energy, preconditioned by a constant matrix factored ahead of time
+- [x] In silk: `sl_world_config.solver`, pins, attachments, drag, wind and damping, no allocation per step, deterministic
+- [x] Measured: 14 to 45 times faster than VBD from 32×32 to 128×128 cells, with about half its error or less ([docs/solver.md](docs/solver.md#the-global-solver))
+- [ ] Threads: its solve is serial, so extra threads do not help it yet. Wait for stage 2 to show whether it needs them
+- [ ] Undamped stiff cloth can gain energy at two substeps, though not in any run at the default of one
+
+### Stage 2 — Browser check
+
+- [ ] A WebAssembly build of the core with a pinned Emscripten toolchain
+- [ ] A minimal page that steps a hanging cloth, and its step times on a laptop and a phone at several sizes
+
+### Stage 3 — First demo
+
+- [ ] A small scene on a website, still when nobody touches it, with a fallback for reduced motion
+- [ ] Fixed-step frame pacing, using the lessons from the archived 2D stack
+- [ ] Grabbing without contact, if visitors should be able to tug the cloth
+
+### Stage 4 — Contact
+
+In this order, judged over many jittered runs:
+
+- [ ] Colliders: contact stiffness in the matrix and friction inside the solve, both of which the prototype needed; refactoring made cheap enough for a changing contact set
+- [ ] Late speed spikes on stiff drapes (#140), which the prototype did not show in 24 runs
+- [ ] Self contact and cloth–cloth contact. If the global solver never matches VBD here, VBD stays for this part only
+- [ ] Bounded pinned vertices (#134) and recovery of cloth that already intersects itself (#135)
+- [ ] Directional bounds: Divide and Truncate (Chen et al., SIGGRAPH 2026) limits only motion toward the other surface, where today's bounds limit every direction. Detection is most of the pile's cost, so this matters more there than the solver
+- [ ] Moving colliders, with velocity in friction and no tunneling, and colliders that cloth cannot be pushed through
+- [ ] Remove VBD, and with it the automatic substep rule
+
+Parallel edge damping and a coarse correction for VBD were planned and are
+dropped: the global solver makes both unnecessary if it replaces VBD, and
+they come back if it does not.
+
+### Stage 5 — Identical results everywhere
 
 With `-ffp-contract=off`, all five benchmark scenes, self contact included,
-already hash identically on arm64 and x86-64 (Apple Clang, x86-64 under
-Rosetta) and on arm64 Linux (GCC 14, glibc and musl). It costs 14–17% on the
-contact-free scenes. MSVC and WebAssembly are untested.
+already hashed identically with VBD on arm64 and x86-64 (Apple Clang, x86-64
+under Rosetta) and on arm64 Linux (GCC 14, glibc and musl). It cost 14–17% on
+the contact-free scenes. MSVC and WebAssembly are untested. This waits for
+stage 4, since every solver change alters the hashes.
 
 - [ ] Contraction off in every build, and the guarantee in `AGENTS.md` and `README.md` widened to match
 - [ ] Own `expf`, `sinf` and `cosf`: C does not fix their results, so agreement between today's libraries is luck
-- [ ] A WebAssembly build of the core with a pinned Emscripten toolchain
 - [ ] CI compares one committed hash per scene across compilers and architectures
 - [ ] Snapshot and restore of a world into caller-owned memory, with a test that restoring and replaying is bitwise identical
 
-### Milestone 9 — Contact
+### Stage 6 — Showcase demo
 
-- [ ] Directional bounds: Divide and Truncate (Chen et al., SIGGRAPH 2026) limits only motion toward the other surface, where today's bounds limit every direction. Combine it with silk's translation-relative bounds, and compare crossings, detections and time per step on the pile
-- [ ] Bounded pinned vertices (#134)
-- [ ] Moving colliders: velocity in friction, and no tunneling between steps
-- [ ] Colliders that cloth cannot be pushed through
-- [ ] Recovery of cloth that already intersects itself (#135)
-
-### Milestone 5 — Demo
-
-- [ ] Browser demo of the cloth scenes, desktop first, showing the state hash next to the native one
-- [ ] Fixed-step frame pacing, using the lessons from the archived 2D stack; mobile CPUs are far slower
+- [ ] The cloth scenes in a browser, showing the state hash next to the native one
+- [ ] Links that replay a visitor's run exactly
 - [ ] Recorded clips of the sandbox scenes for the README
 
-### Milestone 10 — Convergence
+### Stage 7 — Rigid bodies and validation
 
-Doubling the resolution costs 8×, not 4×, because the stability rule doubles
-the substeps too. Breaking that link is the largest speedup available, and
-the least certain.
-
-- [ ] Late speed spikes on stiff drapes: at the automatic 48 substeps over 40% of runs throw a vertex past 4 m/s and about 3% gain energy; 96 substeps nearly prevent the spikes ([docs/solver.md](docs/solver.md#late-speed-spikes-on-stiff-drapes)). Find the cause first: a coarse correction must not hide it
-- [ ] Prototype a coarse correction for the colored sweeps in `sl_compare`: fixed topology, built when a cloth is added, no allocation per step. JGS2 (2025) and MGPBD (SIGGRAPH 2025) are the starting points; neither reports membrane and bending cloth on a CPU
-- [ ] **Stop condition:** drop it if it cannot reach the target above, and record why
-
-### Milestone 4 — Core and rigid bodies
-
-Rigid bodies that cloth can rest on, wrap, and carry.
+Contact comes first because colliders are penalty-only today: a rigid body
+pressed hard enough would pass through cloth.
 
 - [x] Research: rigid-body solvers surveyed, with claims checked against independent evidence ([docs/rigid.md](docs/rigid.md)). AVBD is not adopted on the evidence alone: its joints and coupling are strong, but its paper parameters are tuned to one set of units and its contact stability on a CPU is unproven against Soft Step.
 - [x] Collision foundation shared by either solver: box–box and box–plane contacts (separating axis test, clipping, 4-point reduction), warm data persisting by feature id and distance, and a BVH broad phase over bodies ([docs/rigid.md](docs/rigid.md#collision-foundation))
@@ -178,27 +190,22 @@ Rigid bodies that cloth can rest on, wrap, and carry.
 - [ ] Later: reduced-coordinate articulations (Featherstone) coupled inside the contact loop, for ragdolls and robots with heavy mass ratios
 - [ ] Sleeping and islands, if measurement shows a need
 - [ ] Two-way cloth–rigid coupling: cloth draped on and pushed by moving rigid bodies
-
-### Milestone 11 — Validation
-
 - [ ] Compare with captures of real cloth (Blanco-Mulero et al., 2024), after checking the data's license
-- [ ] A Cusick drape test against measured fabric
-- [ ] Anisotropic warp and weft materials, which real fabric needs
+- [ ] A Cusick drape test against measured fabric, with anisotropic warp and weft materials
 - [ ] A write-up with every scene, script and hash needed to reproduce it
 
 ### Ongoing — Cloth quality
 
-Cloth work that can land between milestones:
+Cloth work that can land between stages:
 
-- [ ] Revisit initial-guess and acceleration ideas (adaptive guess, Chebyshev, Anderson) under the automatic substep rule, keeping the energy-stability tests
 - [ ] Dihedral-angle bending for curved rest shapes. It is not quadratic, so it cannot use the precomputed rows; keep both
 - [ ] Triangle-mesh and SDF colliders
 - [ ] Seams between cloths
 
 ## Later
 
-- **Milestone 6, soft bodies:** tetrahedral meshes with hyperelastic volume energies, using the cloth contact.
-- **Milestone 7, rods:** ropes, cables and hair, with contact against cloth and bodies.
+- **Soft bodies:** tetrahedral meshes with hyperelastic volume energies, using the cloth contact.
+- **Rods:** ropes, cables and hair, with contact against cloth and bodies.
 - Gradients through the solver. Shu et al. (2026) differentiate VBD exactly without converging it, but leave friction open.
 - Scene queries: raycasts, overlaps, and shape casts across all modules.
 - Character controller built on the queries.
@@ -206,8 +213,8 @@ Cloth work that can land between milestones:
   block-descent core: fluids need a global pressure solve over a volume and
   usually a GPU, so they would be a separate solver on the shared world and
   colliders.
-- A GPU backend for the color sweeps (WebGPU, Vulkan, or Metal), behind no
-  abstraction until a backend exists.
+- A GPU backend (WebGPU, Vulkan, or Metal), behind no abstraction until a
+  backend exists.
 
 ## Non-goals
 

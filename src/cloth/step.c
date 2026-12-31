@@ -57,7 +57,11 @@ void sl_world_step(sl_world *world, float dt)
     for (uint32_t sub = 0; sub < substeps; sub++) {
         const float alpha = (float)(sub + 1u) / (float)substeps;
         sl_solver_substep_begin(s, h, alpha);
-        for (uint32_t it = 0; it < s->iteration_count; it++) {
+        if (s->global != NULL) {
+            sl_global_solve(s, h);
+        }
+        for (uint32_t it = 0; s->global == NULL && it < s->iteration_count;
+             it++) {
             sl_solver_sweep(s, h);
             if (it + 1u < s->iteration_count) {
                 sl_solver_redetect(s);

@@ -8,7 +8,11 @@
  * (examples/pool); its hash must equal the serial one, since results may
  * not depend on the thread count.
  *
- * usage: sl_bench [--steps N] [--warmup N] [--scene NAME] [--threads N] */
+ * --solver global uses the global solver, which has no contact yet: scenes
+ * with colliders or self contact are skipped.
+ *
+ * usage: sl_bench [--steps N] [--warmup N] [--scene NAME] [--threads N]
+ *                 [--solver vbd|global] */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +31,7 @@ typedef struct sb_scene {
     const char *name;
     const char *about;
     uint32_t cells;
+    bool contact; /* needs colliders or self contact */
     bool (*build)(sl_world *world, uint32_t cells);
 } sb_scene;
 
@@ -48,6 +53,8 @@ static sl_cloth_desc sb_cotton(void)
 /* The pool scenes run on, or NULL for the calling thread only. */
 static sp_pool *sb_pool;
 
+static sl_cloth_solver sb_solver = SL_CLOTH_SOLVER_VBD;
+
 static void sb_parallel(sl_world_config *c)
 {
     c->parallel_for = (sb_pool != NULL) ? sp_pool_parallel_for : NULL;
@@ -62,6 +69,7 @@ static bool sb_add_grid(sl_world *world, sl_vec3 origin, sl_vec3 u, sl_vec3 v,
     const uint32_t tn = sl_mesh_grid_triangle_count(cells, cells);
     sl_world_config c;
     memset(&c, 0, sizeof(c));
+    c.solver = sb_solver;
     sb_parallel(&c);
     c.vertex_capacity = n + vertex_extra;
     c.triangle_capacity = tn + triangle_extra;
@@ -91,6 +99,18 @@ static bool sb_build_curtain(sl_world *world, uint32_t cells)
     if (!sb_add_grid(world, sl_vec3_make(-0.5f, 1.5f, 0.0f),
                      sl_vec3_make(1.0f, 0.0f, 0.0f),
                      sl_vec3_make(0.0f, -1.0f, 0.0f), cells, 0u, 0u)) {
+        return false;
+    }
+    return sl_world_vertex_pin_set(world, 0u, 0u, true) &&
+           sl_world_vertex_pin_set(world, 0u, cells, true);
+}
+
+/* 1 m sheet held level by two corners, which swings down and folds. */
+static bool sb_build_swing(sl_world *world, uint32_t cells)
+{
+    if (!sb_add_grid(world, sl_vec3_make(-0.5f, 1.5f, 0.0f),
+                     sl_vec3_make(1.0f, 0.0f, 0.0f),
+                     sl_vec3_make(0.0f, 0.0f, 1.0f), cells, 0u, 0u)) {
         return false;
     }
     return sl_world_vertex_pin_set(world, 0u, 0u, true) &&
@@ -181,16 +201,20 @@ static bool sb_build_pile(sl_world *world, uint32_t cells)
 }
 
 static const sb_scene k_scenes[] = {
-    { "curtain-32", "1 m curtain, two corner pins, 32 x 32 cells", 32u,
+    { "curtain-32", "1 m curtain, two corner pins, 32 x 32 cells", 32u, false,
       sb_build_curtain },
-    { "curtain-64", "1 m curtain, two corner pins, 64 x 64 cells", 64u,
+    { "curtain-64", "1 m curtain, two corner pins, 64 x 64 cells", 64u, false,
       sb_build_curtain },
+    { "swing-32", "1 m sheet swinging from two corners, 32 x 32 cells", 32u,
+      false, sb_build_swing },
+    { "swing-64", "1 m sheet swinging from two corners, 64 x 64 cells", 64u,
+      false, sb_build_swing },
     { "drape-64", "1.2 m sheet onto sphere and ground, 64 x 64 cells", 64u,
-      sb_build_drape },
-    { "flag-48", "1.5 x 1 m flag in 6 m/s wind, 48 x 48 cells", 48u,
+      true, sb_build_drape },
+    { "flag-48", "1.5 x 1 m flag in 6 m/s wind, 48 x 48 cells", 48u, false,
       sb_build_flag },
     { "pile-30", "3 sheets dropped on a sphere, self contact, 30 x 30 cells",
-      30u, sb_build_pile },
+      30u, true, sb_build_pile },
 };
 
 static double sb_seconds(void)
@@ -269,13 +293,23 @@ int main(int argc, char **argv)
             only = argv[a + 1];
         } else if (strcmp(argv[a], "--threads") == 0) {
             threads = sb_parse_count(argv[a + 1], threads);
+        } else if (strcmp(argv[a], "--solver") == 0) {
+            if (strcmp(argv[a + 1], "global") == 0) {
+                sb_solver = SL_CLOTH_SOLVER_GLOBAL;
+            } else if (strcmp(argv[a + 1], "vbd") != 0) {
+                printf("unknown solver %s\n", argv[a + 1]);
+                return 1;
+            }
         }
     }
     const int version = sl_version();
-    printf("silk %d.%d.%d bench: %u warm-up + %u measured steps of 1/60 s, "
-           "%u iteration(s) per substep, substeps from cloth stiffness\n",
+    const bool use_global = sb_solver == SL_CLOTH_SOLVER_GLOBAL;
+    const uint32_t iterations = use_global ? SL_GLOBAL_ITERATION_COUNT_DEFAULT
+                                           : SL_ITERATION_COUNT_DEFAULT;
+    printf("silk %d.%d.%d bench: %s solver, %u warm-up + %u measured steps of "
+           "1/60 s, %u iteration(s) per substep\n",
            (version >> 16) & 0xff, (version >> 8) & 0xff, version & 0xff,
-           warmup, steps, SL_ITERATION_COUNT_DEFAULT);
+           use_global ? "global" : "vertex block", warmup, steps, iterations);
     sp_pool *pool = (threads > 1u) ? sp_pool_create(threads) : NULL;
     if (threads > 1u) {
         if (pool == NULL) {
@@ -291,6 +325,12 @@ int main(int argc, char **argv)
         if (only != NULL && strcmp(only, scene->name) != 0) {
             continue;
         }
+        if (use_global && scene->contact) {
+            printf("%-12s skipped: the global solver has no contact yet\n",
+                   scene->name);
+            ran++;
+            continue;
+        }
         double ms[2] = { 0.0, 0.0 };
         uint64_t hash[2] = { 0u, 0u };
         sl_world_stats stats;
@@ -302,8 +342,7 @@ int main(int argc, char **argv)
         }
         const uint32_t n = stats.vertex_count;
         const double best = (ms[0] < ms[1]) ? ms[0] : ms[1];
-        const double sweeps =
-            (double)stats.substep_count * (double)SL_ITERATION_COUNT_DEFAULT;
+        const double sweeps = (double)stats.substep_count * (double)iterations;
         printf("%-12s %6u verts %2u substeps %8.3f ms/step %6.1f "
                "ns/vertex-sweep contacts %5u hash %016llx%s%s  (%s)\n",
                scene->name, n, stats.substep_count, best,

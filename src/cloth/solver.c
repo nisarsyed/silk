@@ -114,6 +114,9 @@ uint32_t sl_solver_substep_count(const sl_world_state *s, float dt,
                                                (double)SL_STIFFNESS_STEP_MAX));
     uint32_t count = s->substep_count;
     *limited = false;
+    if (s->global != NULL) {
+        return count; /* its line search needs no stability bound */
+    }
     if (need > (double)SL_SUBSTEP_COUNT_MAX) {
         *limited = true;
         count = SL_SUBSTEP_COUNT_MAX;

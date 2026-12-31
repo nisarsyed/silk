@@ -12,13 +12,6 @@
  * stopped inlining it and the contact-free path ran 27% slower (5.0 vs
  * 6.4 ms/step on a 32 x 32 curtain). `self` is a constant per caller. */
 
-static inline sl_vec3 sl_position_clamp(sl_vec3 p)
-{
-    const float m = SL_POSITION_ABS_MAX;
-    return sl_vec3_make(sl_clamp(p.x, -m, m), sl_clamp(p.y, -m, m),
-                        sl_clamp(p.z, -m, m));
-}
-
 /* Bending gradient at vertex i, at position x, per unit of bending stiffness
  * (1/m). The energy is quadratic with constant rest weights, so the gradient
  * is linear in the positions: one precomputed row over i's neighbours (see
