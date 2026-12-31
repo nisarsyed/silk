@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The page is cloth - silk</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,700;1,400;1,700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #08090a; --bg-elevated: #141719;
+    --text: #c6cdd4; --bright: #e2e8ee; --muted: #7e8992; --accent: #6cb8dc; --line: #2b3038;
+    --body: 'Alegreya', Palatino, 'Book Antiqua', Georgia, serif;
+    --mono: 'JetBrains Mono', monospace;
+  }
+  [data-theme="light"] {
+    --bg: #f5f8fa; --bg-elevated: #dce4ea;
+    --text: #303840; --bright: #121820; --muted: #616c75; --accent: #3878a0; --line: #bcc6d0;
+  }
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font: 1.21875rem/1.4 var(--body); background: var(--bg); color: var(--text);
+    max-width: 45rem; margin: 0 auto; padding: 24px 24px 32px;
+  }
+  a { color: var(--accent); }
+  :focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 32px; margin-bottom: 24px; padding-right: 56px; }
+  .brand { font: 700 1.4375rem/1.2 var(--mono); letter-spacing: -0.02em; color: var(--bright); }
+  nav { display: flex; gap: 24px; font-style: italic; }
+  nav a { color: var(--text); text-decoration: none; }
+  h1, h2 { font-weight: 400; line-height: 1.2; color: var(--bright); text-wrap: balance; }
+  h1 { font-size: 2.75rem; }
+  h2 { font-size: 1.75rem; margin: 32px 0 8px; }
+  .subtitle { font-size: 1.75rem; font-style: italic; line-height: 1.2; margin: 4px 0 0; }
+  .meta { color: var(--muted); margin: 4px 0 24px; }
+  p, ul, pre { margin-bottom: 16px; }
+  ul { padding-left: 1.5em; }
+  blockquote { margin: 16px 32px; font-style: italic; }
+  strong { color: var(--bright); }
+  code { font: 0.8em var(--mono); color: var(--bright); }
+  pre { background: var(--bg-elevated); padding: 16px; overflow-x: auto; line-height: 1.55; }
+  hr { border: none; border-top: 1px solid var(--line); margin: 32px 0; }
+  .play {
+    font: italic 1em var(--body); color: var(--accent); background: none; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px 16px; min-height: 44px;
+  }
+
+  /* The cord: a line from the top of the window to a knob. */
+  .cord {
+    position: fixed; top: 0; right: max(16px, calc(50vw - 21rem)); z-index: 1001;
+    width: 44px; height: 84px; padding: 0; border: 0; background: none; color: var(--muted);
+    cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    transform: translate(var(--x, 0px), var(--y, 0px));
+  }
+  .cord::before {
+    content: ''; position: absolute; left: 50%; bottom: 40px; width: 1px;
+    height: calc(44px + max(0px, var(--y, 0px))); background: currentColor;
+  }
+  .cord span {
+    position: absolute; left: 6px; bottom: 8px; width: 32px; height: 32px; border-radius: 50%;
+    display: grid; place-items: center; background: var(--bg-elevated); border: 1px solid var(--line);
+  }
+  .cord:hover { color: var(--accent); }
+  .cord:active { cursor: grabbing; }
+  .cord.back { transition: transform 0.35s cubic-bezier(0.3, 1.8, 0.5, 1); }
+  .cord svg { width: 18px; height: 18px; display: block; }
+  .cord .moon, [data-theme="light"] .cord .sun { display: none; }
+  [data-theme="light"] .cord .moon { display: block; }
+  .done { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 1001; background: var(--bg-elevated); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<button class="cord" type="button" data-not-cloth aria-label="Switch theme">
+  <span>
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+  </span>
+</button>
+<button class="play done" id="done" type="button" data-not-cloth hidden>Back to reading</button>
+
+<header>
+  <div class="brand">silk</div>
+  <nav><a href="#">blog</a><a href="#">projects</a><a href="#">about</a></nav>
+</header>
+
+<h1>This page is made of cloth</h1>
+<p class="subtitle">Pull the cord and see what is behind it</p>
+<p class="meta">A test page, 2 min read</p>
+
+<p>Click the cord at the top right and the page you are reading turns to fabric, slips off its pins and falls away. The other theme was hanging behind it all along. Or <strong>drag the cord</strong> down slowly to peel the page back and take a look. Let go early and it swings back into place.</p>
+
+<p><button class="play" id="play" type="button">Grab the page itself</button></p>
+
+<h2>What is really happening</h2>
+
+<p>Nothing here is a video. When you pull, the text you can see is drawn onto a sheet with thousands of points, and <a href="./">silk</a> works out how every one of them moves, sixty times a second, on your own device.</p>
+
+<ul>
+  <li>The sheet weighs 200 grams per square meter, like a heavy T-shirt.</li>
+  <li>It is held by nine pins along the top, which let go one by one.</li>
+  <li>Its shadow falls on the page behind it.</li>
+</ul>
+
+<blockquote>The same pulls give the same folds on my phone and my laptop, down to the last bit.</blockquote>
+
+<pre><code>sl_world_vertex_pin_set(&amp;world, cloth, corner, false);
+sl_world_step(&amp;world, 1.0f / 60.0f);</code></pre>
+
+<p>The rest of this page is filler, so that there is something to scroll. The picture is taken of whatever part of the page is in view, so it works the same from anywhere.</p>
+
+<hr>
+
+<h2>A little further down</h2>
+
+<p>Cloth is hard to simulate because it barely stretches but bends almost freely. A solver that moves one point at a time has to pass every tug along from neighbor to neighbor. A solver that looks at the whole sheet at once does not, and that is why this one can run on a phone.</p>
+
+<p>Scroll back up, or pull the cord from here.</p>
+
+<script type="module">
+  import { pageCloth } from './page-cloth.js';
+
+  const root = document.documentElement;
+  const cord = document.querySelector('.cord');
+  const [play, done] = [document.getElementById('play'), document.getElementById('done')];
+  const flip = () => {
+    if (root.dataset.theme) delete root.dataset.theme;
+    else root.dataset.theme = 'light';
+  };
+  // ?fall=0.5 to ?fall=1 tries other speeds.
+  const fall = Number(new URLSearchParams(location.search).get('fall'));
+  const sheet = pageCloth({ flip, fallPace: fall >= 0.2 && fall <= 2 ? fall : undefined });
+  window.sheet = sheet;
+  // Load silk once the page itself is done, so that the first pull is instant.
+  const early = () => sheet.prepare().catch(() => {});
+  if ('requestIdleCallback' in window) requestIdleCallback(early, { timeout: 2000 });
+  else setTimeout(early, 300);
+
+  let pull = null; // { id, x, y, sheet }
+  let dragged = false;
+  const move = (x, y) => {
+    cord.style.setProperty('--x', `${x}px`);
+    cord.style.setProperty('--y', `${y}px`);
+  };
+  cord.addEventListener('pointerdown', (event) => {
+    dragged = false;
+    if (event.button > 0 || pull || !done.hidden) return;
+    cord.setPointerCapture(event.pointerId);
+    cord.classList.remove('back');
+    pull = { id: event.pointerId, x: event.clientX, y: event.clientY, sheet: null };
+  });
+  cord.addEventListener('pointermove', (event) => {
+    if (pull?.id !== event.pointerId) return;
+    const [x, y] = [event.clientX - pull.x, event.clientY - pull.y];
+    if (!pull.sheet && Math.hypot(x, y) > 6) {
+      dragged = true;
+      pull.sheet = sheet.peel(pull.x, pull.y);
+    }
+    if (!pull.sheet) return;
+    move(x, Math.max(-20, y));
+    pull.sheet.move(event.clientX, event.clientY);
+  });
+  const letGo = (event) => {
+    if (pull?.id !== event.pointerId) return;
+    pull.sheet?.end();
+    pull = null;
+    cord.classList.add('back');
+    move(0, 0);
+  };
+  cord.addEventListener('pointerup', letGo);
+  cord.addEventListener('pointercancel', letGo);
+  cord.addEventListener('click', () => {
+    if (dragged) { dragged = false; return; }
+    if (!done.hidden) return;
+    cord.classList.add('back');
+    move(0, 26);
+    setTimeout(() => move(0, 0), 140);
+    sheet.drop();
+  });
+
+  let game = null;
+  const stop = () => { game?.stop(); game = null; done.hidden = true; play.focus({ preventScroll: true }); };
+  play.addEventListener('click', async () => {
+    try { game = await sheet.play(); } catch { return; }
+    done.hidden = false;
+    done.focus({ preventScroll: true });
+    game.done.then(() => { game = null; done.hidden = true; });
+  });
+  done.addEventListener('click', stop);
+  addEventListener('keydown', (event) => { if (event.key === 'Escape' && game) stop(); });
+</script>
+</body>
+</html>

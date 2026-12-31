@@ -115,7 +115,7 @@ comes before everything else.
 | --- | --- | --- |
 | 1 | The global solver in silk, behind a config option, for cloth without contact (#137) | It matches the prototype's speed and accuracy in silk's own tests and benchmark |
 | 2 | Browser check (#138) | Frame times on a real laptop and phone are known, and what cloth size stays smooth |
-| 3 | First website demo, such as a name printed on cloth | Live, and smooth on both |
+| 3 | Browser demos: a cloth to pull around, and a web page that turns to cloth | They run smoothly on both; they go on a website after stage 4 |
 | 4 | Contact in the global solver (#139) | At least as good as VBD on every scene, the pile included; VBD is then removed |
 | 5 | Identical results everywhere, with save and restore (#141) | One hash across GCC, Clang, MSVC and WebAssembly |
 | 6 | Showcase demo: a hash check and replay links | Anyone can verify a run in their own browser |
@@ -126,19 +126,25 @@ comes before everything else.
 - [x] Prototype: L-BFGS on the same energy, preconditioned by a constant matrix factored ahead of time
 - [x] In silk: `sl_world_config.solver`, pins, attachments, drag, wind and damping, no allocation per step, deterministic
 - [x] Measured: 14 to 45 times faster than VBD from 32×32 to 128×128 cells, with about half its error or less ([docs/solver.md](docs/solver.md#the-global-solver))
-- [ ] Threads: its solve is serial, so extra threads do not help it yet. Wait for stage 2 to show whether it needs them
+- [ ] Threads: its solve is serial, so extra threads do not help it yet. One thread is enough for 96×96 on a phone (stage 2); look again after contact
 - [ ] Undamped stiff cloth can gain energy at two substeps, though not in any run at the default of one
 
 ### Stage 2 — Browser check
 
-- [ ] A WebAssembly build of the core with a pinned Emscripten toolchain
-- [ ] A minimal page that steps a hanging cloth, and its step times on a laptop and a phone at several sizes
+- [x] A WebAssembly build of the core with a pinned Emscripten toolchain, whose tests run in CI
+- [x] Step times on a laptop and a phone at several sizes: 96×96 takes 5 ms on an iPhone ([docs/solver.md](docs/solver.md#in-a-browser))
 
-### Stage 3 — First demo
+### Stage 3 — Browser demos
 
-- [ ] A small scene on a website, still when nobody touches it, with a fallback for reduced motion
-- [ ] Fixed-step frame pacing, using the lessons from the archived 2D stack
-- [ ] Grabbing without contact, if visitors should be able to tug the cloth
+In [examples/web](examples/web/README.md). They go on a website once contact
+works: a page that lands in a heap is a better first look than one that falls
+out of view. If self contact turns out too slow for phones, they go up with
+collider contact alone.
+
+- [x] A small scene, still when nobody touches it, with a fallback for reduced motion
+- [x] Fixed-step frame pacing, using the lessons from the archived 2D stack
+- [x] Grabbing without contact
+- [ ] On a website, after stage 4
 
 ### Stage 4 — Contact
 

@@ -3,8 +3,8 @@ name: CI
 # Two tiers, chosen by tools/ci_changes.py (see CONTRIBUTING.md):
 #
 # - quick, on pull requests: clang-format, gcc debug tests, clang release
-#   tests, asan+ubsan, an MSVC /W4 /WX build, and the release sandbox when
-#   the sandbox or public headers change.
+#   tests, asan+ubsan, an MSVC /W4 /WX build, WebAssembly tests, and the
+#   release sandbox when the sandbox or public headers change.
 # - full, on pushes to main, manual runs, pull requests labelled `full-ci`,
 #   and changes to CI itself: everything above plus clang debug, gcc
 #   release, macOS, the MSVC test run, and the debug sandbox.
@@ -197,6 +197,32 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  web:
+    name: emscripten / wasm
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    env:
+      EMSDK_VERSION: 7.0.5
+      # The commit of that tag, so a moved tag cannot change the toolchain.
+      EMSDK_COMMIT: 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          git clone https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          cd "$RUNNER_TEMP/emsdk"
+          git checkout "$EMSDK_COMMIT"
+          ./emsdk install "$EMSDK_VERSION"
+          ./emsdk activate "$EMSDK_VERSION"
+      # Builds the browser demo, then runs the whole suite under Node with the
+      # demo's compiler flags: 32-bit pointers, SIMD and musl's math functions
+      # are not covered by any other job.
+      - run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake --preset web
+          cmake --build --preset web --parallel
+          ctest --preset web
+
   macos:
     name: clang / macos
     needs: changes
@@ -254,7 +280,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [changes, format, linux, linux-release, sanitize, windows, macos, sandbox]
+    needs: [changes, format, linux, linux-release, sanitize, windows, web, macos, sandbox]
     if: always()
     runs-on: ubuntu-latest
     steps:

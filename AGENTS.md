@@ -10,9 +10,9 @@ Project direction and non-goals live in [ROADMAP.md](ROADMAP.md).
 `include/silk/` contains public headers, `src/` the implementation, `tests/`
 the self-contained test framework and suites, `bench/` the deterministic
 benchmark and research harnesses, `examples/headless/` the minimal consumer,
-`examples/pool/` the example thread pool, and `examples/sandbox/` the
-optional raylib 3D demo. The root `CMakeLists.txt` defines the static
-library target `silk::silk`.
+`examples/pool/` the example thread pool, `examples/sandbox/` the optional
+raylib 3D demo, and `examples/web/` the WebAssembly browser demo. The root
+`CMakeLists.txt` defines the static library target `silk::silk`.
 
 `src/` is a core and modules:
 

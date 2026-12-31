@@ -37,6 +37,16 @@
             "binaryDir": "${sourceDir}/build/windows"
         },
         {
+            "name": "web",
+            "displayName": "WebAssembly (run through emcmake)",
+            "inherits": "release",
+            "binaryDir": "${sourceDir}/build/web",
+            "cacheVariables": {
+                "CMAKE_C_FLAGS": "-msimd128",
+                "SL_WEB": "ON"
+            }
+        },
+        {
             "name": "sandbox",
             "displayName": "Raylib Sandbox",
             "inherits": "debug",
@@ -74,6 +84,10 @@
             "configuration": "Debug"
         },
         {
+            "name": "web",
+            "configurePreset": "web"
+        },
+        {
             "name": "sandbox",
             "configurePreset": "sandbox"
         },
@@ -83,6 +97,13 @@
         }
     ],
     "testPresets": [
+        {
+            "name": "web",
+            "configurePreset": "web",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
         {
             "name": "debug",
             "configurePreset": "debug",

@@ -716,6 +716,26 @@ Both solvers converge to the same motion: on a 16×16 swing, 32 substeps of 64
 VBD iterations and 32 of 60 global ones stay within 3 mm over 0.6 s, where
 VBD's defaults are 153 mm off.
 
+### In a browser
+
+The same swing, compiled to WebAssembly with SIMD and run on one thread
+(`examples/web`, 1 × 4). A 60 Hz frame is 16.7 ms.
+
+| Cells | iPhone, Safari 27.2 | Apple M4 Pro |
+| --- | ---: | ---: |
+| 32×32 | 0.86 ms | |
+| 48×48 | 1.29 ms | 0.7–0.9 ms |
+| 64×64 | 2.25 ms | 1.4–1.5 ms |
+| 96×96 | 5.00 ms | 3.1–3.3 ms |
+| 128×128 | 8.00 ms | 5.7–6.0 ms |
+| 64×64, VBD | 44 ms | 38–40 ms |
+
+Final positions were bitwise identical on the iPhone and in WebKit and
+Chromium on the Mac, for both solvers at every size. SIMD made it 1.9 times
+faster than scalar WebAssembly, with the same bits. These are one run on the
+phone and a few on the Mac. The phone must load the page over `https`; over
+`http`, iOS 27 does not compile the code, and it ran 10 to 30 times slower.
+
 ### Start from the current position
 
 VBD starts each substep from `y`, the free-fall position. The global solver

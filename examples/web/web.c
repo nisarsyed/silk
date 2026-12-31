@@ -1,0 +1,398 @@
+/* The browser demo's side of the WebAssembly boundary: one hanging cloth to
+ * play with, and a fixed scene to time. silk-worker.js calls these functions
+ * and reads the arrays they return straight from memory. Units are meters,
+ * seconds and newtons; y is up and the camera looks along -z. */
+#include <emscripten.h>
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "silk/mesh.h"
+#include "silk/step.h"
+#include "silk/world.h"
+
+#define WEB_DT (1.0f / 60.0f)
+#define WEB_PIN_COUNT 9u
+#define WEB_GRAB_RADIUS 0.05f
+/* Total over the grabbed patch: a 0.3 kg cloth hangs about 1 cm below it. */
+#define WEB_GRAB_STIFFNESS 300.0f
+#define WEB_GRAB_COUNT_MAX 512u
+/* Fastest a pin or the pointer drags the cloth, m/s. */
+#define WEB_PIN_SPEED 2.0f
+#define WEB_GRAB_SPEED 8.0f
+
+typedef struct web_cloth {
+    sl_world world;
+    uint32_t columns; /* vertices per row */
+    uint32_t vertex_count;
+    float width;
+    float height;
+    float pins[3u * WEB_PIN_COUNT]; /* homes */
+    bool held[WEB_PIN_COUNT];
+    bool grabbing;
+    sl_vec3 grab_point;
+    sl_vec3 grab_goal;
+    uint32_t grab_count;
+    uint32_t grab_vertices[WEB_GRAB_COUNT_MAX];
+    sl_vec3 grab_offsets[WEB_GRAB_COUNT_MAX];
+} web_cloth;
+
+static web_cloth web;
+static sl_world web_bench;
+
+int web_create(uint32_t cells, uint32_t rows, float width, float height,
+               float gather, float fold);
+void web_step(uint32_t steps, float wind);
+float web_speed(void);
+float web_top(void);
+uint32_t web_vertex_count(void);
+uint32_t web_columns(void);
+const sl_vec3 *web_positions(void);
+const float *web_pins(void);
+uint32_t web_pin_count(void);
+void web_pin_toggle(uint32_t pin);
+void web_grab(float x, float y, float z);
+void web_grab_move(float x, float y, float z);
+void web_release(void);
+int web_bench_begin(uint32_t cells, int use_global);
+void web_bench_step(uint32_t steps);
+uint32_t web_bench_hash(void);
+void web_bench_end(void);
+
+static sl_vec3 web_toward(sl_vec3 from, sl_vec3 to, float reach)
+{
+    const sl_vec3 d = sl_vec3_sub(to, from);
+    const float length = sl_vec3_length(d);
+    return (length <= reach) ? to : sl_vec3_mul_add(from, d, reach / length);
+}
+
+static uint32_t web_pin_vertex(uint32_t pin)
+{
+    return pin * (web.columns - 1u) / (WEB_PIN_COUNT - 1u);
+}
+
+static sl_vec3 web_pin_home(uint32_t pin)
+{
+    const float *p = web.pins + 3u * pin;
+    return sl_vec3_make(p[0], p[1], p[2]);
+}
+
+static void web_destroy(void)
+{
+    sl_world_destroy(&web.world);
+    memset(&web, 0, sizeof(web));
+}
+
+static sl_cloth_desc web_material(void)
+{
+    sl_cloth_desc d;
+    memset(&d, 0, sizeof(d));
+    d.density = 0.2f;
+    d.membrane_mu = 2.0e3f;
+    d.membrane_lambda = 2.0e3f;
+    d.bending_stiffness = 1.0e-4f;
+    d.damping = 20.0f;
+    d.thickness = 0.005f;
+    d.friction = 0.5f;
+    d.drag = 0.6f;
+    return d;
+}
+
+/* Hangs a cloth of width by height meters, centered on the origin, from pins
+ * along its top edge. Pins sit `gather` times as far apart as on the flat
+ * cloth and alternate by `fold` meters in depth, so that it hangs in folds;
+ * 1 and 0 leave it flat. Returns 0 on failure. */
+EMSCRIPTEN_KEEPALIVE int web_create(uint32_t cells, uint32_t rows, float width,
+                                    float height, float gather, float fold)
+{
+    web_destroy();
+    if (cells < WEB_PIN_COUNT - 1u || cells > 256u || rows < 1u ||
+        rows > 256u || !(width > 0.0f && width <= 10.0f) ||
+        !(height > 0.0f && height <= 10.0f) ||
+        !(gather > 0.0f && gather <= 1.0f) || !(fold >= 0.0f && fold <= 1.0f)) {
+        return 0;
+    }
+    const uint32_t n = sl_mesh_grid_vertex_count(cells, rows);
+    const uint32_t t = sl_mesh_grid_triangle_count(cells, rows);
+    sl_vec3 *positions = malloc(n * sizeof(*positions));
+    uint32_t *indices = malloc(3u * t * sizeof(*indices));
+    sl_world_config c;
+    memset(&c, 0, sizeof(c));
+    c.solver = SL_CLOTH_SOLVER_GLOBAL;
+    c.vertex_capacity = n;
+    c.triangle_capacity = t;
+    c.cloth_capacity = 1u;
+    c.gravity = sl_vec3_make(0.0f, -9.81f, 0.0f);
+    sl_cloth_desc d = web_material();
+    d.positions = positions;
+    d.vertex_count = n;
+    d.indices = indices;
+    d.triangle_count = t;
+    uint32_t id = 0;
+    const bool ok =
+        positions != NULL && indices != NULL &&
+        sl_mesh_grid(sl_vec3_make(-0.5f * width, 0.5f * height, 0.0f),
+                     sl_vec3_make(width, 0.0f, 0.0f),
+                     sl_vec3_make(0.0f, -height, 0.0f), cells, rows, positions,
+                     n, indices, 3u * t) &&
+        sl_world_init(&web.world, &c) &&
+        sl_world_cloth_add(&web.world, &d, &id);
+    free(positions);
+    free(indices);
+    if (!ok) {
+        web_destroy();
+        return 0;
+    }
+    web.columns = cells + 1u;
+    web.vertex_count = n;
+    web.width = width;
+    web.height = height;
+    const sl_vec3 *x = sl_world_cloth_positions(&web.world, 0u);
+    for (uint32_t k = 0; k < WEB_PIN_COUNT; k++) {
+        const sl_vec3 p = x[web_pin_vertex(k)];
+        web.pins[3u * k] = gather * p.x;
+        web.pins[3u * k + 1u] = p.y;
+        web.pins[3u * k + 2u] = (k % 2u == 0u) ? fold : -fold;
+        web.held[k] = true;
+        (void)sl_world_vertex_pin_set(&web.world, 0u, web_pin_vertex(k), true);
+    }
+    return 1;
+}
+
+static void web_move_anchors(void)
+{
+    const sl_vec3 *x = sl_world_cloth_positions(&web.world, 0u);
+    for (uint32_t k = 0; k < WEB_PIN_COUNT; k++) {
+        if (web.held[k]) {
+            const uint32_t v = web_pin_vertex(k);
+            (void)sl_world_vertex_target_set(
+                &web.world, 0u, v,
+                web_toward(x[v], web_pin_home(k), WEB_PIN_SPEED * WEB_DT));
+        }
+    }
+    if (web.grabbing) {
+        web.grab_point =
+            web_toward(web.grab_point, web.grab_goal, WEB_GRAB_SPEED * WEB_DT);
+        for (uint32_t k = 0; k < web.grab_count; k++) {
+            (void)sl_world_vertex_target_set(
+                &web.world, 0u, web.grab_vertices[k],
+                sl_vec3_add(web.grab_point, web.grab_offsets[k]));
+        }
+    }
+}
+
+/* Advances by steps of 1/60 s with a wind of `wind` m/s toward the viewer. */
+EMSCRIPTEN_KEEPALIVE void web_step(uint32_t steps, float wind)
+{
+    if (web.vertex_count == 0u) {
+        return;
+    }
+    (void)sl_world_wind_set(&web.world, sl_vec3_make(0.25f * wind, 0.0f, wind));
+    for (uint32_t k = 0; k < steps; k++) {
+        web_move_anchors();
+        sl_world_step(&web.world, WEB_DT);
+    }
+}
+
+/* Fastest vertex, m/s: below about 1e-3 the cloth is at rest. */
+EMSCRIPTEN_KEEPALIVE float web_speed(void)
+{
+    const sl_vec3 *v = sl_world_cloth_velocities(&web.world, 0u);
+    float fastest = 0.0f;
+    for (uint32_t i = 0; i < web.vertex_count; i++) {
+        fastest = sl_max(fastest, sl_vec3_length_sq(v[i]));
+    }
+    return sqrtf(fastest);
+}
+
+/* Highest vertex: tells when a dropped cloth has left the view. */
+EMSCRIPTEN_KEEPALIVE float web_top(void)
+{
+    const sl_vec3 *x = sl_world_cloth_positions(&web.world, 0u);
+    float top = -SL_POSITION_ABS_MAX;
+    for (uint32_t i = 0; i < web.vertex_count; i++) {
+        top = sl_max(top, x[i].y);
+    }
+    return top;
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t web_vertex_count(void)
+{
+    return web.vertex_count;
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t web_columns(void)
+{
+    return web.columns;
+}
+
+EMSCRIPTEN_KEEPALIVE const sl_vec3 *web_positions(void)
+{
+    return sl_world_cloth_positions(&web.world, 0u);
+}
+
+EMSCRIPTEN_KEEPALIVE const float *web_pins(void)
+{
+    return web.pins;
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t web_pin_count(void)
+{
+    return WEB_PIN_COUNT;
+}
+
+/* Lets a pinned point go, or catches it and pulls it back home. */
+EMSCRIPTEN_KEEPALIVE void web_pin_toggle(uint32_t pin)
+{
+    if (web.vertex_count == 0u || pin >= WEB_PIN_COUNT) {
+        return;
+    }
+    web.held[pin] = !web.held[pin];
+    /* A vertex is either pinned or pulled by the grab, never both. */
+    for (uint32_t k = 0; web.held[pin] && k < web.grab_count; k++) {
+        if (web.grab_vertices[k] == web_pin_vertex(pin)) {
+            web_release();
+        }
+    }
+    (void)sl_world_vertex_pin_set(&web.world, 0u, web_pin_vertex(pin),
+                                  web.held[pin]);
+}
+
+/* Grabs the patch of cloth around a point on it. */
+EMSCRIPTEN_KEEPALIVE void web_grab(float x, float y, float z)
+{
+    if (web.vertex_count == 0u) {
+        return;
+    }
+    web_release();
+    const sl_vec3 point = sl_vec3_make(x, y, z);
+    const sl_vec3 *at = sl_world_cloth_positions(&web.world, 0u);
+    uint32_t closest = 0;
+    float best = SL_POSITION_ABS_MAX;
+    for (uint32_t i = 0; i < web.vertex_count; i++) {
+        const float d = sl_vec3_length_sq(sl_vec3_sub(at[i], point));
+        if (d < best) {
+            best = d;
+            closest = i;
+        }
+    }
+    /* The patch is round on the flat cloth, so it never takes in a fold
+     * that only passes nearby. */
+    const uint32_t columns = web.columns;
+    const float cell_u = web.width / (float)(columns - 1u);
+    const float cell_v = web.height / (float)(web.vertex_count / columns - 1u);
+    for (uint32_t i = 0; i < web.vertex_count; i++) {
+        const float du =
+            cell_u * ((float)(i % columns) - (float)(closest % columns));
+        const float dv =
+            cell_v * ((float)(i / columns) - (float)(closest / columns));
+        if (du * du + dv * dv <= WEB_GRAB_RADIUS * WEB_GRAB_RADIUS &&
+            web.grab_count < WEB_GRAB_COUNT_MAX &&
+            !sl_world_vertex_is_pinned(&web.world, 0u, i)) {
+            web.grab_vertices[web.grab_count] = i;
+            web.grab_offsets[web.grab_count] = sl_vec3_sub(at[i], point);
+            web.grab_count++;
+        }
+    }
+    for (uint32_t k = 0; k < web.grab_count; k++) {
+        (void)sl_world_vertex_attach_set(&web.world, 0u, web.grab_vertices[k],
+                                         WEB_GRAB_STIFFNESS /
+                                             (float)web.grab_count);
+    }
+    web.grab_point = point;
+    web.grab_goal = point;
+    web.grabbing = true;
+}
+
+EMSCRIPTEN_KEEPALIVE void web_grab_move(float x, float y, float z)
+{
+    const sl_vec3 goal = sl_vec3_make(x, y, z);
+    if (sl_vec3_is_finite(goal)) {
+        web.grab_goal = goal;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void web_release(void)
+{
+    for (uint32_t k = 0; k < web.grab_count; k++) {
+        (void)sl_world_vertex_attach_set(&web.world, 0u, web.grab_vertices[k],
+                                         0.0f);
+    }
+    web.grab_count = 0u;
+    web.grabbing = false;
+}
+
+/* The scene to time: swing-32 and its larger versions from bench/main.c, a
+ * level 1 m sheet swinging from two corners. use_global selects the global
+ * solver, otherwise vertex block descent. Returns 0 on failure. */
+EMSCRIPTEN_KEEPALIVE int web_bench_begin(uint32_t cells, int use_global)
+{
+    web_bench_end();
+    if (cells < 1u || cells > 256u) {
+        return 0;
+    }
+    const uint32_t n = sl_mesh_grid_vertex_count(cells, cells);
+    const uint32_t t = sl_mesh_grid_triangle_count(cells, cells);
+    sl_vec3 *positions = malloc(n * sizeof(*positions));
+    uint32_t *indices = malloc(3u * t * sizeof(*indices));
+    sl_world_config c;
+    memset(&c, 0, sizeof(c));
+    c.solver = (use_global != 0) ? SL_CLOTH_SOLVER_GLOBAL : SL_CLOTH_SOLVER_VBD;
+    c.vertex_capacity = n;
+    c.triangle_capacity = t;
+    c.cloth_capacity = 1u;
+    c.gravity = sl_vec3_make(0.0f, -9.81f, 0.0f);
+    sl_cloth_desc d = web_material();
+    d.positions = positions;
+    d.vertex_count = n;
+    d.indices = indices;
+    d.triangle_count = t;
+    uint32_t id = 0;
+    const bool ok = positions != NULL && indices != NULL &&
+                    sl_mesh_grid(sl_vec3_make(-0.5f, 1.5f, 0.0f),
+                                 sl_vec3_make(1.0f, 0.0f, 0.0f),
+                                 sl_vec3_make(0.0f, 0.0f, 1.0f), cells, cells,
+                                 positions, n, indices, 3u * t) &&
+                    sl_world_init(&web_bench, &c) &&
+                    sl_world_cloth_add(&web_bench, &d, &id) &&
+                    sl_world_vertex_pin_set(&web_bench, 0u, 0u, true) &&
+                    sl_world_vertex_pin_set(&web_bench, 0u, cells, true);
+    free(positions);
+    free(indices);
+    if (!ok) {
+        web_bench_end();
+    }
+    return ok ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE void web_bench_step(uint32_t steps)
+{
+    for (uint32_t k = 0; web_bench.state != NULL && k < steps; k++) {
+        sl_world_step(&web_bench, WEB_DT);
+    }
+}
+
+/* FNV-1a over every position's bits: equal on two devices when they
+ * computed exactly the same motion. */
+EMSCRIPTEN_KEEPALIVE uint32_t web_bench_hash(void)
+{
+    uint32_t hash = 2166136261u;
+    if (web_bench.state == NULL) {
+        return hash;
+    }
+    const unsigned char *bytes =
+        (const unsigned char *)sl_world_cloth_positions(&web_bench, 0u);
+    const size_t size =
+        sl_world_cloth_vertex_count(&web_bench, 0u) * sizeof(sl_vec3);
+    for (size_t k = 0; k < size; k++) {
+        hash = (hash ^ bytes[k]) * 16777619u;
+    }
+    return hash;
+}
+
+EMSCRIPTEN_KEEPALIVE void web_bench_end(void)
+{
+    sl_world_destroy(&web_bench);
+}
