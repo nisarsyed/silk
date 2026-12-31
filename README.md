@@ -22,6 +22,8 @@ silk provides:
 - Penetration-free self contact and cloth-cloth contact using Offset
   Geometric Contact (Chen et al., SIGGRAPH 2025), without continuous
   collision detection. Turn it on with `self_contact_capacity`.
+- A second, much faster solver for cloth without contact, chosen with
+  `config.solver = SL_CLOTH_SOLVER_GLOBAL` (experimental).
 - Gravity, wind, and quadratic aerodynamic drag, plus edge stretch damping
   that never damps rigid motion.
 - Automatic substepping from each cloth's stiffness, with the substep count
@@ -30,7 +32,7 @@ silk provides:
 - A deterministic fixed-step API and a bounded accumulator helper.
 - A raylib 3D sandbox, a deterministic benchmark, and a headless example.
 
-See [ROADMAP.md](ROADMAP.md) for direction and next milestones.
+See [ROADMAP.md](ROADMAP.md) for direction and next steps.
 
 ## Version 0.1.0
 
@@ -111,12 +113,14 @@ cmake --build --preset release
 ./build/release/bin/sl_bench
 ```
 
-`sl_bench` runs five scenes: a 32×32 and a 64×64 curtain, a 64×64 sphere
-drape, a 48×48 flag, and a pile of three 30×30 sheets with self contact. For each it reports milliseconds per step,
-nanoseconds per vertex-sweep, contacts, and a hash of the final state. Every
+`sl_bench` runs seven scenes: a curtain and a swinging sheet at 32×32 and
+64×64, a 64×64 sphere drape, a 48×48 flag, and a pile of three 30×30 sheets
+with self contact. For each it reports milliseconds per step, nanoseconds per
+vertex-sweep, contacts, and a hash of the final state. Every
 scene runs twice, and the process exits nonzero if the hashes differ. With
 `--threads N`, each scene also runs on an N-thread pool, which must reproduce
-the serial hash. Use `--scene`, `--warmup`, and `--steps` to choose a smaller
+the serial hash. `--solver global` runs the contact-free scenes with the
+global solver. Use `--scene`, `--warmup`, and `--steps` to choose a smaller
 workload.
 
 On an Apple M4 Pro, a vertex-sweep costs about 100 ns on one thread.
@@ -127,6 +131,10 @@ faster than the vertex count:
 | --- | --- | --- | --- |
 | 32×32 curtain | 34 | 3.4 ms | 2.3 ms |
 | 64×64 curtain | 68 | 27.6 ms | 14.0 ms |
+
+With the global solver the two curtains take 0.22 and 0.85 ms on one thread.
+It has no contact yet; see
+[docs/solver.md](docs/solver.md#the-global-solver).
 
 Edge damping is still single-threaded, which limits the gain from threads.
 Details are in [docs/solver.md](docs/solver.md#threading).

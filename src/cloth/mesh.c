@@ -353,6 +353,10 @@ bool sl_world_cloth_add(sl_world *world, const sl_cloth_desc *desc,
         return false;
     }
 
+    if (s->global != NULL && !sl_global_cloth_add(s, desc)) {
+        return false;
+    }
+
     /* Commit: from here on nothing can fail. */
     sl_cloth_record *rec = &s->cloths[s->cloth_count];
     memset(rec, 0, sizeof(*rec));

@@ -39,6 +39,11 @@ extern "C" {
 #define SL_SUBSTEP_COUNT_DEFAULT 4u
 #define SL_ITERATION_COUNT_DEFAULT 1u
 
+/* The global solver's defaults (see sl_cloth_solver). Pinned by
+ * tests/test_global.c. */
+#define SL_GLOBAL_SUBSTEP_COUNT_DEFAULT 1u
+#define SL_GLOBAL_ITERATION_COUNT_DEFAULT 4u
+
 /* Stability bound on h^2 * sigma, where sigma (1/s^2) is a vertex's rest
  * elastic stiffness over its inertia: the trace of its elastic Hessian
  * block at rest divided by 3 m. A sweep that starts from the inertial
@@ -92,16 +97,34 @@ extern "C" {
 /* Optional parallel execution: sl_parallel_for_fn and sl_task_fn are in
  * silk/parallel.h. */
 
+/* How the cloth equations are solved. Both minimize the same energy. */
+typedef enum sl_cloth_solver {
+    /* Vertex block descent: one vertex at a time, many substeps. Handles
+     * everything in this header. */
+    SL_CLOTH_SOLVER_VBD = 0,
+    /* Experimental. The whole cloth at once, with a matrix factored ahead
+     * of time and one or two substeps: 14 to 45 times faster without
+     * contact, more so for finer cloth. It has no contact yet:
+     * sl_world_init rejects a self_contact_capacity above 0 with it, and
+     * sl_world_collider_add returns false. The matrix is factored in the
+     * next step after a cloth is added, a vertex is pinned, unpinned,
+     * attached or detached, or dt changes; moving a pin or an anchor costs
+     * nothing extra. */
+    SL_CLOTH_SOLVER_GLOBAL = 1
+} sl_cloth_solver;
+
 typedef struct sl_world_config {
+    sl_cloth_solver solver;     /* 0 selects vertex block descent */
     uint32_t vertex_capacity;   /* in [1, SL_VERTEX_COUNT_MAX] */
     uint32_t triangle_capacity; /* in [1, SL_TRIANGLE_COUNT_MAX] */
     uint32_t cloth_capacity;    /* in [1, SL_CLOTH_COUNT_MAX] */
     sl_vec3 gravity;            /* m/s^2, finite */
     sl_vec3 wind;               /* air velocity, m/s, finite */
-    /* 0 selects the defaults; otherwise within the matching maximum.
-     * substep_count is a minimum: each step uses at least enough substeps
-     * to satisfy SL_STIFFNESS_STEP_MAX, up to SL_SUBSTEP_COUNT_MAX. More
-     * substeps or iterations reduce stretch error. */
+    /* 0 selects the solver's defaults; otherwise within the matching
+     * maximum. With vertex block descent substep_count is a minimum: each
+     * step uses at least enough substeps to satisfy SL_STIFFNESS_STEP_MAX,
+     * up to SL_SUBSTEP_COUNT_MAX. More substeps or iterations reduce
+     * stretch error. */
     uint32_t substep_count;
     uint32_t iteration_count;
     /* 0 selects the documented defaults; otherwise finite and > 0. */
@@ -226,7 +249,9 @@ void sl_world_destroy(sl_world *world);
  * 1e-12 m^2, non-finite or out-of-domain positions, vertices referenced by
  * no triangle, edges shared by more than two triangles, triangles so thin
  * that their bending terms overflow, and vertices beyond the topology
- * bounds. Vertex masses lump density * area / 3 per corner.
+ * bounds. With the global solver also rejects a mesh too densely connected
+ * for its matrix storage, which is sized for sheets and garments. Vertex
+ * masses lump density * area / 3 per corner.
  * Velocities start at zero and no vertex is pinned. */
 bool sl_world_cloth_add(sl_world *world, const sl_cloth_desc *desc,
                         uint32_t *cloth);

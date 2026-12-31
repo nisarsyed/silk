@@ -664,13 +664,104 @@ multiply-add:
   into the contact shell. Stencils and rows do both alike: energy in 6 and 4
   of 150 runs (worst 6.3 J and 0.9 J), depth in 4 of 150 each. The test
   passes because its one run is not among them.
-- The cause is not known. It is the first item of the roadmap's Milestone 10.
+- The cause is not known (#140).
 - **Sampling.** The scene is symmetric, so rounding alone picks how the skirt
   folds. Varying gravity keeps that symmetry and samples few fold patterns: it
   gave rates near 20%, and a false difference between builds. Jitter the
   vertices instead.
 
+## The global solver
+
+`SL_CLOTH_SOLVER_GLOBAL` is a second solver for the same equations, for cloth
+without contact so far. VBD moves one vertex at a time, so stiffness crosses
+the sheet slowly, and the stability rule answers with 34 to 128 substeps.
+That count sets the cost, and faster kernels cannot change it. The global
+solver moves the whole sheet at once and takes one substep.
+
+It minimizes the incremental potential of the step with L-BFGS, starting from
+the inverse of a constant matrix (after Liu, Bouaziz and Kavan, "Quasi-Newton
+Methods for Real-Time Simulation of Hyperelastic Materials", 2017):
+
+    A = M / h² + (2μ + λ) Σ_t area_t · w_i · w_j + k_bend · Q
+
+The matrix has one number per vertex pair and is factored when a pin, an
+attachment or the time step changes (`factor.c`: nested dissection,
+supernodes, LDLᵀ). Each iteration costs one solve with the factor and at
+least one evaluation of the energy, and a line search accepts only moves that
+lower it.
+
+### Results
+
+A level 1 m sheet swinging from two corners (μ = λ = 2·10³ N/m, damping 20,
+drag 0.6), one thread, Apple M4 Pro. Error is the RMS distance over all steps
+from a converged run (5 to 16 substeps of 40 iterations, over 0.8 to 1.5 s).
+"Lost" is how much less kinetic energy the motion has than the converged one.
+
+| Cells | Solver | ms per step | Speedup | Error | Mean strain | Lost |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 32×32 | VBD | 3.70 | | 186 mm | 0.13% | 36% |
+| | global, 1 × 4 | 0.27 | 14× | 76 mm | 0.05% | 10% |
+| | global, 2 × 6 | 0.74 | 5× | 26 mm | 0.03% | 4% |
+| 64×64 | VBD | 29.3 | | 175 mm | 0.13% | 33% |
+| | global, 1 × 4 | 1.16 | 25× | 78 mm | 0.04% | 13% |
+| | global, 2 × 6 | 3.24 | 9× | 32 mm | 0.02% | 8% |
+| 128×128 | VBD | 219 | | 142 mm | 0.11% | 26% |
+| | global, 1 × 4 | 4.90 | 45× | 72 mm | 0.04% | 17% |
+| | global, 2 × 6 | 13.8 | 16× | 19 mm | 0.03% | 2% |
+
+In the benchmark (`--warmup 10 --steps 60`), the 32×32 curtain takes 0.22 ms (17×), the
+64×64 curtain 0.85 ms (34×) and the 48×48 flag 0.61 ms (17×).
+
+Both solvers converge to the same motion: on a 16×16 swing, 32 substeps of 64
+VBD iterations and 32 of 60 global ones stay within 3 mm over 0.6 s, where
+VBD's defaults are 153 mm off.
+
+### Start from the current position
+
+VBD starts each substep from `y`, the free-fall position. The global solver
+must not. Four iterations from `y` leave a different part of gravity unsolved
+every step, so a sheet hanging still shimmered at 0.1 to 0.4 m/s, and
+undamped stiff sheets gained energy. Starting from the current position, a
+hanging sheet stops moving entirely, and at one substep no run gained energy:
+90 jittered runs each at 3, 4 and 6 iterations, over three stiffnesses, with
+and without drag and damping.
+
+Two other starts were tried. Moving on at the current velocity cut the error
+of 1 × 6 from about 65 to 45 mm but gained energy again. Extrapolating the
+last acceleration, as VBD's adaptive guess does, blew up.
+
+### Keep the history, but not rounding
+
+L-BFGS learns the stiffness from its last 8 moves, and they carry over from
+one step to the next, which is what makes four iterations enough. On a stiff
+sheet in free fall, though, every move after the first is rounding. Recording
+those put the fall off by up to 2.6 mm in 1.3 m, differently in debug and
+release builds. A move is now recorded only when its curvature is well above
+what rounding the coordinates can cause.
+
+### Cost
+
+- **Memory.** A 128×128 world takes 32 MB against 8 MB. Storage is sized at
+  init from the vertex capacity, for `32 + 10 log₂ n` values per vertex.
+  Grids up to 300×300 use at most 43% of it and a 128×128 tube 61%. A mesh
+  that needs more is rejected when it is added.
+- **Setup.** Adding a cloth takes 1.4, 6.5 and 31 ms at 32, 64 and 128
+  cells. Factoring takes 0.2, 1.3 and 10 ms, inside the next step after a pin
+  or attachment changes, so grabbing a fine cloth costs one slow frame.
+- **Threads.** The solve is serial, and threads do not speed it up yet.
+
+### Limits
+
+- **No contact.** The world rejects colliders and self contact.
+- **Peak stretch** next to a pinned corner is higher at one substep on fine
+  cloth than the converged 5 to 7%: 13% at 128×128, though VBD reaches 28%.
+- **Energy.** Undamped cloth at μ = 2·10⁴ N/m still gained up to 1.4 J at
+  2 substeps of 6 iterations, in all 10 runs. Drag of 0.6 was enough to
+  prevent it.
+
 ## Known limits
+
+These are VBD's; the global solver's are [above](#limits).
 
 - **Speed spikes** on stiff drapes; see
   [above](#late-speed-spikes-on-stiff-drapes).

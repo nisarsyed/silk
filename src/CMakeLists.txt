@@ -6,7 +6,8 @@
 #
 #   core   shared by every module: geometry, the BVH, arena layout, parallel
 #          dispatch, version
-#   cloth  the VBD cloth solver, Offset Geometric Contact, the world and step
+#   cloth  the VBD and global cloth solvers, Offset Geometric Contact, the
+#          world and step
 #   rigid  rigid bodies: box collision, contact persistence, broad phase
 function(silk_module name)
     add_library(silk_${name} OBJECT ${ARGN})
@@ -27,6 +28,8 @@ silk_module(core
 silk_module(cloth
     cloth/contact.c
     cloth/energy.c
+    cloth/factor.c
+    cloth/global.c
     cloth/grid.c
     cloth/mesh.c
     cloth/self_contact.c

@@ -5,6 +5,7 @@ add_executable(sl_tests
     test_energy.c
     test_mesh.c
     test_solver.c
+    test_global.c
     test_contact.c
     test_rigid.c
     test_step.c

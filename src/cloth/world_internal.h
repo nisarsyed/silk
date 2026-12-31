@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "bvh.h"
+#include "global.h"
 #include "parallel.h"
 #include "silk/world.h"
 
@@ -249,9 +250,19 @@ struct sl_world_state {
     sl_cloth_record *cloths;
     sl_collider colliders[SL_COLLIDER_COUNT_MAX];
 
+    /* The global solver's storage; NULL when vertex blocks solve. */
+    sl_global *global;
+
     void *arena;
     size_t arena_bytes;
 };
+
+static inline sl_vec3 sl_position_clamp(sl_vec3 p)
+{
+    const float m = SL_POSITION_ABS_MAX;
+    return sl_vec3_make(sl_clamp(p.x, -m, m), sl_clamp(p.y, -m, m),
+                        sl_clamp(p.z, -m, m));
+}
 
 /* Substeps one step of dt needs: at least the configured count, enough to
  * keep h^2 * stiffness_rate_max <= SL_STIFFNESS_STEP_MAX, and at most

@@ -9,7 +9,7 @@
 #include "silk/math.h"
 
 /* Rigid-body collision: the part of rigid bodies shared by whichever solver
- * Milestone 4 adopts (docs/rigid.md). Internal until a solver exists; the
+ * roadmap stage 7 adopts (docs/rigid.md). Internal until a solver exists; the
  * head-to-head harness and the tests use it directly.
  *
  * Units are meters, kilograms, and seconds. Bodies are boxes for now; the

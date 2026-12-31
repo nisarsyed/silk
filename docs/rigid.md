@@ -1,6 +1,6 @@
 # Rigid-body solver research
 
-This records the research behind silk's rigid-body solver choice (Milestone 4),
+This records the research behind silk's rigid-body solver choice (roadmap stage 7),
 done before any rigid-body code exists. It surveys Augmented Vertex Block
 Descent (AVBD), the lead candidate in the roadmap, and its alternatives, and
 separates what papers claim from independent evidence. Its conclusion is an
@@ -210,7 +210,7 @@ as a failure.
 Either way, the harness needs convex contact generation (box first), contact
 persistence across steps, and a broad phase over bodies. Those are needed by
 whichever solver wins, so they are built first, as the shared part of
-Milestone 4.
+Roadmap stage 7.
 
 ## Collision foundation
 

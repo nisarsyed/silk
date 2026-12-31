@@ -8,6 +8,7 @@ int sl_math_suite(void);
 int sl_energy_suite(void);
 int sl_mesh_suite(void);
 int sl_solver_suite(void);
+int sl_global_suite(void);
 int sl_contact_suite(void);
 int sl_rigid_suite(void);
 int sl_step_suite(void);

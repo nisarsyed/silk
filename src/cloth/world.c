@@ -45,6 +45,9 @@ static size_t sl_world_layout(sl_world_state *s, unsigned char *base)
     SL_TAKE(edge_index, 2u * (size_t)s->edge_capacity);
 
     SL_TAKE(cloths, s->cloth_capacity);
+    if (s->global != NULL) {
+        sl_global_layout(s->global, s->cloth_capacity, base, &at);
+    }
     /* Self contact: nothing when the capacity is 0. */
     const size_t pc = s->pair_capacity;
     const size_t on = (pc > 0u) ? 1u : 0u;
@@ -143,6 +146,10 @@ bool sl_world_init(sl_world *world, const sl_world_config *config)
         config->self_contact_capacity > SL_SELF_CONTACT_COUNT_MAX ||
         config->substep_count > SL_SUBSTEP_COUNT_MAX ||
         config->iteration_count > SL_ITERATION_COUNT_MAX ||
+        (config->solver != SL_CLOTH_SOLVER_VBD &&
+         config->solver != SL_CLOTH_SOLVER_GLOBAL) ||
+        (config->solver == SL_CLOTH_SOLVER_GLOBAL &&
+         config->self_contact_capacity > 0u) ||
         !sl_vec3_is_finite(config->gravity) ||
         !sl_vec3_is_finite(config->wind) ||
         !sl_positive_or_default(config->speed_max, SL_SPEED_MAX_DEFAULT,
@@ -157,11 +164,17 @@ bool sl_world_init(sl_world *world, const sl_world_config *config)
     }
     s.gravity = config->gravity;
     s.wind = config->wind;
-    s.substep_count = (config->substep_count == 0u) ? SL_SUBSTEP_COUNT_DEFAULT
-                                                    : config->substep_count;
-    s.iteration_count = (config->iteration_count == 0u)
-                            ? SL_ITERATION_COUNT_DEFAULT
-                            : config->iteration_count;
+    const bool use_global = config->solver == SL_CLOTH_SOLVER_GLOBAL;
+    s.substep_count = config->substep_count;
+    if (s.substep_count == 0u) {
+        s.substep_count = use_global ? SL_GLOBAL_SUBSTEP_COUNT_DEFAULT
+                                     : SL_SUBSTEP_COUNT_DEFAULT;
+    }
+    s.iteration_count = config->iteration_count;
+    if (s.iteration_count == 0u) {
+        s.iteration_count = use_global ? SL_GLOBAL_ITERATION_COUNT_DEFAULT
+                                       : SL_ITERATION_COUNT_DEFAULT;
+    }
     s.vertex_capacity = config->vertex_capacity;
     s.triangle_capacity = config->triangle_capacity;
     /* Interior edges of a manifold mesh number at most 3T / 2. */
@@ -173,17 +186,33 @@ bool sl_world_init(sl_world *world, const sl_world_config *config)
     s.parallel_for = config->parallel_for;
     s.parallel_context = config->parallel_context;
 
+    sl_global global;
+    memset(&global, 0, sizeof(global));
+    if (use_global) {
+        sl_global_size(&global, s.vertex_capacity, s.triangle_capacity);
+        s.global = &global;
+    }
     const size_t bytes = sl_world_layout(&s, NULL);
-    sl_world_state *state = malloc(sizeof(*state));
+    /* One block: the state, and the global solver's own record. The state
+     * comes first, so sl_world_destroy frees both through it. */
+    struct {
+        sl_world_state state;
+        sl_global global;
+    } *block = malloc(sizeof(*block));
+    sl_world_state *state = (block != NULL) ? &block->state : NULL;
     unsigned char *arena = malloc(bytes);
     if (state == NULL || arena == NULL) {
-        free(state);
+        free(block);
         free(arena);
         return false;
     }
     /* Zero everything once so no array is ever read uninitialized. */
     memset(arena, 0, bytes);
     *state = s;
+    if (use_global) {
+        block->global = global;
+        state->global = &block->global;
+    }
     (void)sl_world_layout(state, arena);
     state->arena = arena;
     state->arena_bytes = bytes;
@@ -249,7 +278,7 @@ bool sl_world_collider_add(sl_world *world, const sl_collider *desc,
     SL_ASSERT(collider != NULL);
     sl_world_state *s = world->state;
     sl_collider c;
-    if (s->collider_count >= SL_COLLIDER_COUNT_MAX ||
+    if (s->global != NULL || s->collider_count >= SL_COLLIDER_COUNT_MAX ||
         !sl_collider_validate(desc, &c)) {
         return false;
     }
@@ -323,6 +352,10 @@ bool sl_world_vertex_pin_set(sl_world *world, uint32_t cloth, uint32_t vertex,
     if (i == UINT32_MAX) {
         return false;
     }
+    if (s->global != NULL &&
+        ((s->pinned[i] != 0u) != pinned || s->attach_stiffness[i] > 0.0f)) {
+        sl_global_invalidate(s, i);
+    }
     s->pinned[i] = (uint8_t)(pinned ? 1u : 0u);
     s->attach_stiffness[i] = 0.0f;
     s->pin_target[i] = s->position[i];
@@ -360,6 +393,10 @@ bool sl_world_vertex_attach_set(sl_world *world, uint32_t cloth,
     if (!(s->attach_stiffness[i] > 0.0f)) {
         s->pin_origin[i] = s->position[i];
         s->pin_target[i] = s->position[i];
+    }
+    if (s->global != NULL && (stiffness < s->attach_stiffness[i] ||
+                              stiffness > s->attach_stiffness[i])) {
+        sl_global_invalidate(s, i);
     }
     s->attach_stiffness[i] = stiffness;
     return true;

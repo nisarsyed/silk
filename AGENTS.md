@@ -18,7 +18,8 @@ library target `silk::silk`.
 
 - `src/core/`: shared by every module (geometry, BVH, arena, parallel
   dispatch).
-- `src/cloth/`: the VBD cloth solver, Offset Geometric Contact, and the
+- `src/cloth/`: the VBD cloth solver, the global one (`global.c`, with its
+  sparse factorization in `factor.c`), Offset Geometric Contact, and the
   world and step.
 - `src/rigid/`: rigid bodies.
 
