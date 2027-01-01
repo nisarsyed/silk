@@ -8,8 +8,8 @@
  * (examples/pool); its hash must equal the serial one, since results may
  * not depend on the thread count.
  *
- * --solver global uses the global solver, which has no contact yet: scenes
- * with colliders or self contact are skipped.
+ * --solver global uses the global solver, which has no self contact yet:
+ * scenes with it are skipped.
  *
  * usage: sl_bench [--steps N] [--warmup N] [--scene NAME] [--threads N]
  *                 [--solver vbd|global] */
@@ -31,7 +31,7 @@ typedef struct sb_scene {
     const char *name;
     const char *about;
     uint32_t cells;
-    bool contact; /* needs colliders or self contact */
+    bool self_contact;
     bool (*build)(sl_world *world, uint32_t cells);
 } sb_scene;
 
@@ -210,7 +210,7 @@ static const sb_scene k_scenes[] = {
     { "swing-64", "1 m sheet swinging from two corners, 64 x 64 cells", 64u,
       false, sb_build_swing },
     { "drape-64", "1.2 m sheet onto sphere and ground, 64 x 64 cells", 64u,
-      true, sb_build_drape },
+      false, sb_build_drape },
     { "flag-48", "1.5 x 1 m flag in 6 m/s wind, 48 x 48 cells", 48u, false,
       sb_build_flag },
     { "pile-30", "3 sheets dropped on a sphere, self contact, 30 x 30 cells",
@@ -325,8 +325,8 @@ int main(int argc, char **argv)
         if (only != NULL && strcmp(only, scene->name) != 0) {
             continue;
         }
-        if (use_global && scene->contact) {
-            printf("%-12s skipped: the global solver has no contact yet\n",
+        if (use_global && scene->self_contact) {
+            printf("%-12s skipped: the global solver has no self contact yet\n",
                    scene->name);
             ran++;
             continue;

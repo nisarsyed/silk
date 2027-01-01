@@ -52,6 +52,18 @@ function hang(silk, { cells, auto, wind, run, shape = CURTAIN, settle = true }) 
   );
 }
 
+// Holds a sheet over the ball, or with `settle` lets it come to rest first.
+function drop(silk, { cells, run, settle }) {
+  if (!silk.web_ball_create(cells)) throw new Error('Not enough memory.');
+  if (settle) silk.web_step(180, 0);
+  const positions = floats(silk, silk.web_positions(), 3 * silk.web_vertex_count()).slice();
+  const ball = floats(silk, silk.web_ball(), 3).slice();
+  postMessage(
+    { type: 'hung', run, columns: silk.web_columns(), positions, ball, radius: silk.web_ball_radius() },
+    [positions.buffer],
+  );
+}
+
 function step(silk, { winds, run, spare }) {
   const start = performance.now();
   for (const wind of winds) silk.web_step(1, wind);
@@ -60,15 +72,18 @@ function step(silk, { winds, run, spare }) {
   const positions = spare?.length === now.length ? spare : new Float32Array(now.length);
   positions.set(now);
   postMessage(
-    { type: 'moved', run, positions, steps: winds.length, ms, speed: silk.web_speed(), top: silk.web_top() },
+    {
+      type: 'moved', run, positions, steps: winds.length, ms,
+      speed: silk.web_speed(), top: silk.web_top(), ball: floats(silk, silk.web_ball(), 3).slice(),
+    },
     [positions.buffer],
   );
 }
 
 // Times 60 steps of a fixed scene. Browsers round their clocks to as much as
 // 1 ms, so steps are timed in groups long enough to measure.
-async function time(silk, { cells, solver, id }) {
-  if (!silk.web_bench_begin(cells, solver === 'global' ? 1 : 0)) {
+async function time(silk, { cells, solver, ball, id }) {
+  if (!silk.web_bench_begin(cells, solver === 'global' ? 1 : 0, ball ? 1 : 0)) {
     throw new Error('Not enough memory.');
   }
   let start = performance.now();
@@ -87,17 +102,19 @@ async function time(silk, { cells, solver, id }) {
   times.sort((a, b) => a - b);
   postMessage({
     type: 'timed', id,
-    result: { cells, solver, ms: times[times.length >> 1], worst: times.at(-1), hash },
+    result: { cells, solver, ball, ms: times[times.length >> 1], worst: times.at(-1), hash },
   });
 }
 
 const actions = {
   hang,
+  drop,
   step,
   time,
   grab: (silk, { at }) => silk.web_grab(...at),
   pull: (silk, { at }) => silk.web_grab_move(...at),
   release: (silk) => silk.web_release(),
+  roll: (silk, { at }) => silk.web_ball_move(...at),
   pin: (silk, { pin }) => silk.web_pin_toggle(pin),
 };
 

@@ -166,6 +166,7 @@ bool sl_world_init(sl_world *world, const sl_world_config *config)
     s.wind = config->wind;
     const bool use_global = config->solver == SL_CLOTH_SOLVER_GLOBAL;
     s.substep_count = config->substep_count;
+    s.substep_default = config->substep_count == 0u;
     if (s.substep_count == 0u) {
         s.substep_count = use_global ? SL_GLOBAL_SUBSTEP_COUNT_DEFAULT
                                      : SL_SUBSTEP_COUNT_DEFAULT;
@@ -278,7 +279,7 @@ bool sl_world_collider_add(sl_world *world, const sl_collider *desc,
     SL_ASSERT(collider != NULL);
     sl_world_state *s = world->state;
     sl_collider c;
-    if (s->global != NULL || s->collider_count >= SL_COLLIDER_COUNT_MAX ||
+    if (s->collider_count >= SL_COLLIDER_COUNT_MAX ||
         !sl_collider_validate(desc, &c)) {
         return false;
     }

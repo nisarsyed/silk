@@ -33,6 +33,11 @@ typedef struct sl_lane4 {
     float v[4];
 } sl_lane4;
 
+static inline float sl_lane4_dot(const sl_lane4 *a, const sl_lane4 *b)
+{
+    return a->v[0] * b->v[0] + a->v[1] * b->v[1] + a->v[2] * b->v[2];
+}
+
 /* Columns in one supernode at most. */
 #define SL_FACTOR_SUPER_MAX 64u
 

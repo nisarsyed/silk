@@ -40,6 +40,7 @@ typedef struct sl_global {
     sl_lane4 *x;
     sl_lane4 *target;
     sl_lane4 *gradient;
+    sl_lane4 *slope; /* gradient with contact and friction, when any */
     sl_lane4 *direction;
     sl_lane4 *x_last;
     sl_lane4 *gradient_last;
@@ -48,6 +49,12 @@ typedef struct sl_global {
     float *weight;   /* m / h^2 plus any attachment, N/m; 0 when pinned */
     float *diagonal; /* of L and Q, constant, N/m */
     float *corner;   /* 6 per triangle: weights of corners 0, 1, 2 */
+    /* Collider contact (global_contact.h), valid while s->contact is set. */
+    sl_lane4 *contact; /* surface normal, and [3] the friction limit, N */
+    sl_lane4 *anchor;  /* where the vertex touched this substep */
+    uint8_t *held;     /* 1 while static friction holds the vertex */
+    uint32_t *near;    /* vertices to relax */
+    uint8_t *near_mark;
 } sl_global;
 
 void sl_global_size(sl_global *g, uint32_t vertex_capacity,

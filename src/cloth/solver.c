@@ -115,7 +115,10 @@ uint32_t sl_solver_substep_count(const sl_world_state *s, float dt,
     uint32_t count = s->substep_count;
     *limited = false;
     if (s->global != NULL) {
-        return count; /* its line search needs no stability bound */
+        /* Its line search needs no stability bound. */
+        return (s->substep_default && s->collider_count > 0u)
+                   ? SL_GLOBAL_CONTACT_SUBSTEP_COUNT_DEFAULT
+                   : count;
     }
     if (need > (double)SL_SUBSTEP_COUNT_MAX) {
         *limited = true;
@@ -369,7 +372,9 @@ static void sl_end_vertices(uint32_t begin, uint32_t end, void *context)
         s->velocity[i] = sl_vec3_scale(
             sl_vec3_sub(s->position[i], s->position_start[i]), inv_h);
         const sl_cloth_record *rec = &s->cloths[s->vertex_cloth[i]];
-        if (rec->friction > 0.0f && s->contact[i] != 0u && s->pinned[i] == 0u) {
+        /* The global solver has friction in its solve. */
+        if (s->global == NULL && rec->friction > 0.0f && s->contact[i] != 0u &&
+            s->pinned[i] == 0u) {
             sl_solver_friction(s, rec, i, task->h);
         }
     }
@@ -396,7 +401,7 @@ void sl_solver_substep_end(sl_world_state *s, float h)
                 &task);
     uint32_t contacts = 0;
     for (uint32_t i = 0; i < s->vertex_count; i++) {
-        contacts += s->contact[i];
+        contacts += (s->contact[i] != 0u) ? 1u : 0u;
     }
     if (sl_self_enabled(s)) {
         sl_self_friction(s, h);

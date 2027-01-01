@@ -144,14 +144,16 @@ collider contact alone.
 - [x] A small scene, still when nobody touches it, with a fallback for reduced motion
 - [x] Fixed-step frame pacing, using the lessons from the archived 2D stack
 - [x] Grabbing without contact
+- [x] A sheet over a ball to drag
 - [ ] On a website, after stage 4
 
 ### Stage 4 — Contact
 
 In this order, judged over many jittered runs:
 
-- [ ] Colliders: contact stiffness in the matrix and friction inside the solve, both of which the prototype needed; refactoring made cheap enough for a changing contact set
-- [ ] Late speed spikes on stiff drapes (#140), which the prototype did not show in 24 runs
+- [x] Colliders: vertices kept on the surface, and friction inside the solve, without touching the matrix ([docs/solver.md](docs/solver.md#contact-with-colliders))
+- [ ] Colliders at least as accurate as VBD on fine cloth too: at 48×48 three of four scenes are still behind
+- [x] Late speed spikes on stiff drapes (#140): none in 24 runs
 - [ ] Self contact and cloth–cloth contact. If the global solver never matches VBD here, VBD stays for this part only
 - [ ] Bounded pinned vertices (#134) and recovery of cloth that already intersects itself (#135)
 - [ ] Directional bounds: Divide and Truncate (Chen et al., SIGGRAPH 2026) limits only motion toward the other surface, where today's bounds limit every direction. Detection is most of the pile's cost, so this matters more there than the solver

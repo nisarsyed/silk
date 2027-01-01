@@ -43,6 +43,9 @@ extern "C" {
  * tests/test_global.c. */
 #define SL_GLOBAL_SUBSTEP_COUNT_DEFAULT 1u
 #define SL_GLOBAL_ITERATION_COUNT_DEFAULT 4u
+/* The substep default once the world has a collider: contact changes within
+ * a step, and at 1 substep cloth floated over what it should fall around. */
+#define SL_GLOBAL_CONTACT_SUBSTEP_COUNT_DEFAULT 4u
 
 /* Stability bound on h^2 * sigma, where sigma (1/s^2) is a vertex's rest
  * elastic stiffness over its inertia: the trace of its elastic Hessian
@@ -104,12 +107,13 @@ typedef enum sl_cloth_solver {
     SL_CLOTH_SOLVER_VBD = 0,
     /* Experimental. The whole cloth at once, with a matrix factored ahead
      * of time and one or two substeps: 14 to 45 times faster without
-     * contact, more so for finer cloth. It has no contact yet:
-     * sl_world_init rejects a self_contact_capacity above 0 with it, and
-     * sl_world_collider_add returns false. The matrix is factored in the
-     * next step after a cloth is added, a vertex is pinned, unpinned,
-     * attached or detached, or dt changes; moving a pin or an anchor costs
-     * nothing extra. */
+     * contact, more so for finer cloth. Against colliders it keeps cloth
+     * exactly outside, holds it with static friction that does not creep,
+     * and ignores collision_stiffness. It has no self contact yet:
+     * sl_world_init rejects a self_contact_capacity above 0. The matrix is
+     * factored in the next step after a cloth is added, a vertex is pinned,
+     * unpinned, attached or detached, or dt changes; moving a pin or an anchor
+     * costs nothing extra. */
     SL_CLOTH_SOLVER_GLOBAL = 1
 } sl_cloth_solver;
 

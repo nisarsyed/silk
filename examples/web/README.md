@@ -30,4 +30,7 @@ silk then runs 10 to 30 times slower. `localhost` is not affected on a Mac.
   with the other theme behind it. It draws text, boxes and pictures onto the
   cloth, but not pseudo-elements, form fields or CSS transforms.
 
+- `silk-ball.js` and `ball.html`: a sheet over a ball you can drag, at
+  <http://localhost:8137/ball.html>.
+
 The preset also builds silk's test suite; `ctest --preset web` runs it.

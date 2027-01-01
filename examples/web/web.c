@@ -1,7 +1,7 @@
-/* The browser demo's side of the WebAssembly boundary: one hanging cloth to
- * play with, and a fixed scene to time. silk-worker.js calls these functions
- * and reads the arrays they return straight from memory. Units are meters,
- * seconds and newtons; y is up and the camera looks along -z. */
+/* The browser demo's side of the WebAssembly boundary: one cloth to play
+ * with, hanging or over a ball, and fixed scenes to time. silk-worker.js calls
+ * these functions and reads the arrays they return straight from memory. Units
+ * are meters, seconds and newtons; y is up and the camera looks along -z. */
 #include <emscripten.h>
 #include <math.h>
 #include <stdbool.h>
@@ -22,6 +22,12 @@
 /* Fastest a pin or the pointer drags the cloth, m/s. */
 #define WEB_PIN_SPEED 2.0f
 #define WEB_GRAB_SPEED 8.0f
+#define WEB_BALL_RADIUS 0.22f
+/* Fastest the ball moves, m/s. */
+#define WEB_BALL_SPEED 1.5f
+/* Steps per 1/60 s over the ball, each of one substep: as much work as one
+ * step of four, but the ball moves a quarter as far into the cloth. */
+#define WEB_BALL_STEPS 4u
 
 typedef struct web_cloth {
     sl_world world;
@@ -31,6 +37,9 @@ typedef struct web_cloth {
     float height;
     float pins[3u * WEB_PIN_COUNT]; /* homes */
     bool held[WEB_PIN_COUNT];
+    bool has_ball;
+    sl_vec3 ball;
+    sl_vec3 ball_goal;
     bool grabbing;
     sl_vec3 grab_point;
     sl_vec3 grab_goal;
@@ -44,6 +53,10 @@ static sl_world web_bench;
 
 int web_create(uint32_t cells, uint32_t rows, float width, float height,
                float gather, float fold);
+int web_ball_create(uint32_t cells);
+void web_ball_move(float x, float y, float z);
+const sl_vec3 *web_ball(void);
+float web_ball_radius(void);
 void web_step(uint32_t steps, float wind);
 float web_speed(void);
 float web_top(void);
@@ -56,7 +69,7 @@ void web_pin_toggle(uint32_t pin);
 void web_grab(float x, float y, float z);
 void web_grab_move(float x, float y, float z);
 void web_release(void);
-int web_bench_begin(uint32_t cells, int use_global);
+int web_bench_begin(uint32_t cells, int use_global, int ball);
 void web_bench_step(uint32_t steps);
 uint32_t web_bench_hash(void);
 void web_bench_end(void);
@@ -100,6 +113,43 @@ static sl_cloth_desc web_material(void)
     return d;
 }
 
+/* Starts world with a sheet of cells by rows, its corner at origin and its
+ * edges along u and v. False leaves nothing to destroy. */
+static bool web_sheet(sl_world *world, sl_cloth_solver solver,
+                      uint32_t substeps, sl_vec3 origin, sl_vec3 u, sl_vec3 v,
+                      uint32_t cells, uint32_t rows)
+{
+    const uint32_t n = sl_mesh_grid_vertex_count(cells, rows);
+    const uint32_t t = sl_mesh_grid_triangle_count(cells, rows);
+    sl_vec3 *positions = malloc(n * sizeof(*positions));
+    uint32_t *indices = malloc(3u * t * sizeof(*indices));
+    sl_world_config c;
+    memset(&c, 0, sizeof(c));
+    c.solver = solver;
+    c.substep_count = substeps;
+    c.vertex_capacity = n;
+    c.triangle_capacity = t;
+    c.cloth_capacity = 1u;
+    c.gravity = sl_vec3_make(0.0f, -9.81f, 0.0f);
+    sl_cloth_desc d = web_material();
+    d.positions = positions;
+    d.vertex_count = n;
+    d.indices = indices;
+    d.triangle_count = t;
+    uint32_t id = 0;
+    const bool ok = positions != NULL && indices != NULL &&
+                    sl_mesh_grid(origin, u, v, cells, rows, positions, n,
+                                 indices, 3u * t) &&
+                    sl_world_init(world, &c) &&
+                    sl_world_cloth_add(world, &d, &id);
+    free(positions);
+    free(indices);
+    if (!ok) {
+        sl_world_destroy(world);
+    }
+    return ok;
+}
+
 /* Hangs a cloth of width by height meters, centered on the origin, from pins
  * along its top edge. Pins sit `gather` times as far apart as on the flat
  * cloth and alternate by `fold` meters in depth, so that it hangs in folds;
@@ -114,39 +164,15 @@ EMSCRIPTEN_KEEPALIVE int web_create(uint32_t cells, uint32_t rows, float width,
         !(gather > 0.0f && gather <= 1.0f) || !(fold >= 0.0f && fold <= 1.0f)) {
         return 0;
     }
-    const uint32_t n = sl_mesh_grid_vertex_count(cells, rows);
-    const uint32_t t = sl_mesh_grid_triangle_count(cells, rows);
-    sl_vec3 *positions = malloc(n * sizeof(*positions));
-    uint32_t *indices = malloc(3u * t * sizeof(*indices));
-    sl_world_config c;
-    memset(&c, 0, sizeof(c));
-    c.solver = SL_CLOTH_SOLVER_GLOBAL;
-    c.vertex_capacity = n;
-    c.triangle_capacity = t;
-    c.cloth_capacity = 1u;
-    c.gravity = sl_vec3_make(0.0f, -9.81f, 0.0f);
-    sl_cloth_desc d = web_material();
-    d.positions = positions;
-    d.vertex_count = n;
-    d.indices = indices;
-    d.triangle_count = t;
-    uint32_t id = 0;
-    const bool ok =
-        positions != NULL && indices != NULL &&
-        sl_mesh_grid(sl_vec3_make(-0.5f * width, 0.5f * height, 0.0f),
-                     sl_vec3_make(width, 0.0f, 0.0f),
-                     sl_vec3_make(0.0f, -height, 0.0f), cells, rows, positions,
-                     n, indices, 3u * t) &&
-        sl_world_init(&web.world, &c) &&
-        sl_world_cloth_add(&web.world, &d, &id);
-    free(positions);
-    free(indices);
-    if (!ok) {
+    if (!web_sheet(&web.world, SL_CLOTH_SOLVER_GLOBAL, 0u,
+                   sl_vec3_make(-0.5f * width, 0.5f * height, 0.0f),
+                   sl_vec3_make(width, 0.0f, 0.0f),
+                   sl_vec3_make(0.0f, -height, 0.0f), cells, rows)) {
         web_destroy();
         return 0;
     }
     web.columns = cells + 1u;
-    web.vertex_count = n;
+    web.vertex_count = (cells + 1u) * (rows + 1u);
     web.width = width;
     web.height = height;
     const sl_vec3 *x = sl_world_cloth_positions(&web.world, 0u);
@@ -161,7 +187,62 @@ EMSCRIPTEN_KEEPALIVE int web_create(uint32_t cells, uint32_t rows, float width,
     return 1;
 }
 
-static void web_move_anchors(void)
+static sl_collider web_ball_shape(void)
+{
+    const sl_collider c = { SL_COLLIDER_SPHERE, web.ball, sl_vec3_zero(),
+                            WEB_BALL_RADIUS, 0.5f };
+    return c;
+}
+
+/* Holds a level 1 m sheet over a ball above a floor at y = 0. Returns 0 on
+ * failure. */
+EMSCRIPTEN_KEEPALIVE int web_ball_create(uint32_t cells)
+{
+    web_destroy();
+    web.ball = sl_vec3_make(0.0f, 0.55f, 0.0f);
+    web.ball_goal = web.ball;
+    const sl_collider ball = web_ball_shape();
+    const sl_collider ground = { SL_COLLIDER_PLANE, sl_vec3_zero(),
+                                 sl_vec3_make(0.0f, 1.0f, 0.0f), 0.0f, 0.5f };
+    uint32_t id = 0;
+    if (cells < 1u || cells > 256u ||
+        !web_sheet(&web.world, SL_CLOTH_SOLVER_GLOBAL, 1u,
+                   sl_vec3_make(-0.5f, 0.95f, -0.5f),
+                   sl_vec3_make(1.0f, 0.0f, 0.0f),
+                   sl_vec3_make(0.0f, 0.0f, 1.0f), cells, cells) ||
+        !sl_world_collider_add(&web.world, &ball, &id) ||
+        !sl_world_collider_add(&web.world, &ground, &id)) {
+        web_destroy();
+        return 0;
+    }
+    web.has_ball = true;
+    web.columns = cells + 1u;
+    web.vertex_count = web.columns * web.columns;
+    web.width = 1.0f;
+    web.height = 1.0f;
+    return 1;
+}
+
+/* Sets where the ball heads for. */
+EMSCRIPTEN_KEEPALIVE void web_ball_move(float x, float y, float z)
+{
+    const sl_vec3 goal = sl_vec3_make(x, y, z);
+    if (sl_vec3_is_finite(goal)) {
+        web.ball_goal = goal;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE const sl_vec3 *web_ball(void)
+{
+    return &web.ball;
+}
+
+EMSCRIPTEN_KEEPALIVE float web_ball_radius(void)
+{
+    return WEB_BALL_RADIUS;
+}
+
+static void web_move_anchors(float dt)
 {
     const sl_vec3 *x = sl_world_cloth_positions(&web.world, 0u);
     for (uint32_t k = 0; k < WEB_PIN_COUNT; k++) {
@@ -169,12 +250,12 @@ static void web_move_anchors(void)
             const uint32_t v = web_pin_vertex(k);
             (void)sl_world_vertex_target_set(
                 &web.world, 0u, v,
-                web_toward(x[v], web_pin_home(k), WEB_PIN_SPEED * WEB_DT));
+                web_toward(x[v], web_pin_home(k), WEB_PIN_SPEED * dt));
         }
     }
     if (web.grabbing) {
         web.grab_point =
-            web_toward(web.grab_point, web.grab_goal, WEB_GRAB_SPEED * WEB_DT);
+            web_toward(web.grab_point, web.grab_goal, WEB_GRAB_SPEED * dt);
         for (uint32_t k = 0; k < web.grab_count; k++) {
             (void)sl_world_vertex_target_set(
                 &web.world, 0u, web.grab_vertices[k],
@@ -190,9 +271,16 @@ EMSCRIPTEN_KEEPALIVE void web_step(uint32_t steps, float wind)
         return;
     }
     (void)sl_world_wind_set(&web.world, sl_vec3_make(0.25f * wind, 0.0f, wind));
-    for (uint32_t k = 0; k < steps; k++) {
-        web_move_anchors();
-        sl_world_step(&web.world, WEB_DT);
+    const uint32_t split = web.has_ball ? WEB_BALL_STEPS : 1u;
+    const float dt = WEB_DT / (float)split;
+    for (uint32_t k = 0; k < steps * split; k++) {
+        web_move_anchors(dt);
+        if (web.has_ball) {
+            web.ball = web_toward(web.ball, web.ball_goal, WEB_BALL_SPEED * dt);
+            const sl_collider ball = web_ball_shape();
+            (void)sl_world_collider_set(&web.world, 0u, &ball);
+        }
+        sl_world_step(&web.world, dt);
     }
 }
 
@@ -325,42 +413,31 @@ EMSCRIPTEN_KEEPALIVE void web_release(void)
 }
 
 /* The scene to time: swing-32 and its larger versions from bench/main.c, a
- * level 1 m sheet swinging from two corners. use_global selects the global
+ * level 1 m sheet swinging from two corners. With `ball` it is loose
+ * instead, just above a ball it drapes over. use_global selects the global
  * solver, otherwise vertex block descent. Returns 0 on failure. */
-EMSCRIPTEN_KEEPALIVE int web_bench_begin(uint32_t cells, int use_global)
+EMSCRIPTEN_KEEPALIVE int web_bench_begin(uint32_t cells, int use_global,
+                                         int ball)
 {
     web_bench_end();
     if (cells < 1u || cells > 256u) {
         return 0;
     }
-    const uint32_t n = sl_mesh_grid_vertex_count(cells, cells);
-    const uint32_t t = sl_mesh_grid_triangle_count(cells, cells);
-    sl_vec3 *positions = malloc(n * sizeof(*positions));
-    uint32_t *indices = malloc(3u * t * sizeof(*indices));
-    sl_world_config c;
-    memset(&c, 0, sizeof(c));
-    c.solver = (use_global != 0) ? SL_CLOTH_SOLVER_GLOBAL : SL_CLOTH_SOLVER_VBD;
-    c.vertex_capacity = n;
-    c.triangle_capacity = t;
-    c.cloth_capacity = 1u;
-    c.gravity = sl_vec3_make(0.0f, -9.81f, 0.0f);
-    sl_cloth_desc d = web_material();
-    d.positions = positions;
-    d.vertex_count = n;
-    d.indices = indices;
-    d.triangle_count = t;
+    const sl_collider sphere = { SL_COLLIDER_SPHERE,
+                                 sl_vec3_make(0.0f, 1.19f, 0.5f),
+                                 sl_vec3_zero(), 0.3f, 0.5f };
     uint32_t id = 0;
-    const bool ok = positions != NULL && indices != NULL &&
-                    sl_mesh_grid(sl_vec3_make(-0.5f, 1.5f, 0.0f),
-                                 sl_vec3_make(1.0f, 0.0f, 0.0f),
-                                 sl_vec3_make(0.0f, 0.0f, 1.0f), cells, cells,
-                                 positions, n, indices, 3u * t) &&
-                    sl_world_init(&web_bench, &c) &&
-                    sl_world_cloth_add(&web_bench, &d, &id) &&
-                    sl_world_vertex_pin_set(&web_bench, 0u, 0u, true) &&
-                    sl_world_vertex_pin_set(&web_bench, 0u, cells, true);
-    free(positions);
-    free(indices);
+    bool ok = web_sheet(
+        &web_bench,
+        (use_global != 0) ? SL_CLOTH_SOLVER_GLOBAL : SL_CLOTH_SOLVER_VBD, 0u,
+        sl_vec3_make(-0.5f, 1.5f, 0.0f), sl_vec3_make(1.0f, 0.0f, 0.0f),
+        sl_vec3_make(0.0f, 0.0f, 1.0f), cells, cells);
+    if (ok && ball != 0) {
+        ok = sl_world_collider_add(&web_bench, &sphere, &id);
+    } else if (ok) {
+        ok = sl_world_vertex_pin_set(&web_bench, 0u, 0u, true) &&
+             sl_world_vertex_pin_set(&web_bench, 0u, cells, true);
+    }
     if (!ok) {
         web_bench_end();
     }
