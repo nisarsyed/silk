@@ -58,7 +58,7 @@ static void test_config_selects_the_solver(void)
     sl_world world = { 0 };
     sl_world_config c = sl_global_config(200u, 400u);
     c.self_contact_capacity = 100u;
-    SL_EXPECT(!sl_world_init(&world, &c)); /* no contact yet */
+    SL_EXPECT(!sl_world_init(&world, &c)); /* no self contact yet */
     c.self_contact_capacity = 0u;
     c.solver = (sl_cloth_solver)2;
     SL_EXPECT(!sl_world_init(&world, &c));
@@ -68,15 +68,16 @@ static void test_config_selects_the_solver(void)
     sl_cloth_desc d = sl_test_cloth_desc();
     d.membrane_mu = 1.0e5f; /* the block solver would raise its substeps */
     SL_EXPECT(sl_test_sheet(&world, &c, &d, 1.0f, 8u, 1.0f, true));
-    const sl_collider sphere = { SL_COLLIDER_SPHERE, sl_vec3_zero(),
-                                 sl_vec3_zero(), 0.25f, 0.5f };
-    uint32_t id = 7u;
-    SL_EXPECT(!sl_world_collider_add(&world, &sphere, &id));
-    SL_EXPECT_INT_EQ(id, 7u);
-    SL_EXPECT_INT_EQ(sl_world_stats_get(&world).collider_count, 0u);
     sl_world_step(&world, SL_TEST_DT);
     SL_EXPECT_INT_EQ(sl_world_stats_get(&world).substep_count,
                      SL_GLOBAL_SUBSTEP_COUNT_DEFAULT);
+    const sl_collider sphere = { SL_COLLIDER_SPHERE, sl_vec3_zero(),
+                                 sl_vec3_zero(), 0.25f, 0.5f };
+    uint32_t id = 7u;
+    SL_EXPECT(sl_world_collider_add(&world, &sphere, &id));
+    sl_world_step(&world, SL_TEST_DT);
+    SL_EXPECT_INT_EQ(sl_world_stats_get(&world).substep_count,
+                     SL_GLOBAL_CONTACT_SUBSTEP_COUNT_DEFAULT);
     SL_EXPECT_INT_EQ(world.state->iteration_count,
                      SL_GLOBAL_ITERATION_COUNT_DEFAULT);
     sl_world_destroy(&world);
@@ -764,7 +765,154 @@ static void test_garment_shapes_fit_storage(void)
     sl_test_grid_free(&g);
 }
 
+/* A square sheet with a corner at origin, over one collider. */
+static bool sl_contact_scene(sl_world *w, const sl_world_config *c,
+                             const sl_cloth_desc *desc, sl_vec3 origin,
+                             sl_vec3 u, sl_vec3 v, uint32_t cells,
+                             const sl_collider *collider)
+{
+    sl_cloth_desc d = *desc;
+    sl_test_grid g = sl_test_grid_make(origin, u, v, cells, cells);
+    d.positions = g.positions;
+    d.vertex_count = g.vertex_count;
+    d.indices = g.indices;
+    d.triangle_count = g.triangle_count;
+    uint32_t id = 0;
+    const bool ok = sl_world_init(w, c) && sl_world_cloth_add(w, &d, &id) &&
+                    sl_world_collider_add(w, collider, &id);
+    sl_test_grid_free(&g);
+    return ok;
+}
+
+static void test_static_friction_holds_and_sliding_follows_coulomb(void)
+{
+    /* A patch on a 20 degree slope, tan = 0.364. At mu = 0.8 it must not
+     * move at all. At 0.1 it slides with a = g (sin - mu cos) = 2.433 m/s^2,
+     * and backward Euler with step h covers a (t^2 + t h) / 2 = 1.222 m in
+     * 1 s. */
+    const float angle = 20.0f * SL_PI / 180.0f;
+    const sl_vec3 n = sl_vec3_make(-sinf(angle), cosf(angle), 0.0f);
+    const sl_vec3 down = sl_vec3_make(-cosf(angle), -sinf(angle), 0.0f);
+    for (uint32_t k = 0; k < 2u; k++) {
+        const float mu = (k == 0u) ? 0.8f : 0.1f;
+        sl_world world = { 0 };
+        const sl_world_config c = sl_global_config(200u, 400u);
+        sl_cloth_desc d = sl_test_cloth_desc();
+        d.friction = mu;
+        const sl_collider slope = { SL_COLLIDER_PLANE, sl_vec3_zero(), n, 0.0f,
+                                    mu };
+        SL_EXPECT(sl_contact_scene(&world, &c, &d,
+                                   sl_vec3_scale(n, d.thickness),
+                                   sl_vec3_scale(down, -0.2f),
+                                   sl_vec3_make(0.0f, 0.0f, 0.2f), 6u, &slope));
+        const sl_vec3 start = sl_world_cloth_positions(&world, 0u)[0];
+        sl_run(&world, 60u);
+        const sl_vec3 end = sl_world_cloth_positions(&world, 0u)[0];
+        const float moved = sl_vec3_dot(sl_vec3_sub(end, start), down);
+        SL_EXPECT_NEAR(moved, (k == 0u) ? 0.0f : 1.222f,
+                       (k == 0u) ? 1.0e-6f : 0.02f);
+        sl_world_destroy(&world);
+    }
+}
+
+/* RMS distance between the vertices of two worlds' cloths, m. */
+static float sl_apart(const sl_world *a, const sl_world *b)
+{
+    const uint32_t n = sl_world_cloth_vertex_count(a, 0u);
+    const sl_vec3 *x = sl_world_cloth_positions(a, 0u);
+    const sl_vec3 *y = sl_world_cloth_positions(b, 0u);
+    double sum = 0.0;
+    for (uint32_t i = 0; i < n; i++) {
+        sum += (double)sl_vec3_length_sq(sl_vec3_sub(x[i], y[i]));
+    }
+    return (float)sqrt(sum / (double)n);
+}
+
+static void test_cloth_falls_around_a_collider(void)
+{
+    /* A sheet lands off center on a sphere and slides off its side. A
+     * solver cut short by contact never enters the sphere and looks calm,
+     * but floats down too slowly, so compare with a converged run. Over 6
+     * jittered runs the defaults are 53 to 102 mm from it on average, the
+     * block solver's 187 to 225, and 1 substep 235 to 268. Without the
+     * sweeps around contacts, 4 substeps give 116 to 167. */
+    sl_world worlds[3] = { 0 };
+    sl_cloth_desc d = sl_test_cloth_desc();
+    d.membrane_mu = 2.0e3f;
+    d.membrane_lambda = 2.0e3f;
+    d.damping = 20.0f;
+    d.drag = 0.6f;
+    d.friction = 0.3f;
+    const sl_collider sphere = { SL_COLLIDER_SPHERE, sl_vec3_zero(),
+                                 sl_vec3_zero(), 0.3f, 0.3f };
+    for (uint32_t k = 0; k < 3u; k++) {
+        sl_world_config c = sl_global_config(300u, 600u);
+        if (k == 0u) {
+            c.substep_count = 16u;
+            c.iteration_count = 40u;
+        } else if (k == 2u) {
+            c.solver = SL_CLOTH_SOLVER_VBD;
+        }
+        SL_EXPECT(sl_contact_scene(
+            &worlds[k], &c, &d, sl_vec3_make(-0.2f, 0.4f, -0.5f),
+            sl_vec3_make(1.0f, 0.0f, 0.0f), sl_vec3_make(0.0f, 0.0f, 1.0f), 16u,
+            &sphere));
+    }
+    double error[3] = { 0.0 };
+    for (uint32_t step = 0; step < 48u; step++) {
+        for (uint32_t k = 0; k < 3u; k++) {
+            sl_world_step(&worlds[k], SL_TEST_DT);
+            error[k] += (double)sl_apart(&worlds[k], &worlds[0]) / 48.0;
+        }
+    }
+    SL_EXPECT(error[1] < 0.6 * error[2]);
+    for (uint32_t k = 0; k < 3u; k++) {
+        sl_world_destroy(&worlds[k]);
+    }
+}
+
+static void test_stiff_drape_stays_out_and_calms_down(void)
+{
+    /* The block solver's sphere_drape_outside scene. There, tension presses
+     * cloth into the shell and late in the drape single vertices shoot off
+     * (docs/solver.md, "Late speed spikes on stiff drapes"). */
+    sl_world world = { 0 };
+    const sl_world_config c = sl_global_config(1000u, 2000u);
+    sl_cloth_desc d = sl_test_cloth_desc();
+    d.membrane_mu = 1.0e4f;
+    d.membrane_lambda = 1.0e4f;
+    d.damping = 20.0f;
+    d.drag = 0.6f;
+    const sl_collider sphere = { SL_COLLIDER_SPHERE, sl_vec3_zero(),
+                                 sl_vec3_zero(), 0.3f, 0.5f };
+    SL_EXPECT(sl_contact_scene(&world, &c, &d, sl_vec3_make(-0.6f, 0.5f, -0.6f),
+                               sl_vec3_make(1.2f, 0.0f, 0.0f),
+                               sl_vec3_make(0.0f, 0.0f, 1.2f), 24u, &sphere));
+    const uint32_t n = sl_world_cloth_vertex_count(&world, 0u);
+    const sl_vec3 *x = sl_world_cloth_positions(&world, 0u);
+    const sl_vec3 *v = sl_world_cloth_velocities(&world, 0u);
+    float depth = 0.0f;
+    float fastest = 0.0f;
+    for (uint32_t step = 0; step < 180u; step++) {
+        sl_world_step(&world, SL_TEST_DT);
+        for (uint32_t i = 0; i < n; i++) {
+            depth = sl_max(depth, 0.3f + d.thickness - sl_vec3_length(x[i]));
+            if (step >= 120u) {
+                fastest = sl_max(fastest, sl_vec3_length(v[i]));
+            }
+        }
+    }
+    SL_EXPECT(depth < 1.0e-6f);
+    SL_EXPECT(fastest < 2.0f);
+    SL_EXPECT(sl_world_stats_get(&world).contact_count > 9u);
+    sl_world_destroy(&world);
+}
+
 static const sl_test_case k_cases[] = {
+    { "friction_holds_and_slides",
+      test_static_friction_holds_and_sliding_follows_coulomb },
+    { "falls_around_a_collider", test_cloth_falls_around_a_collider },
+    { "stiff_drape_stays_out", test_stiff_drape_stays_out_and_calms_down },
     { "config_selects_the_solver", test_config_selects_the_solver },
     { "factor_solves_its_matrix", test_factor_solves_its_matrix },
     { "gradient_matches_energy", test_gradient_matches_the_shared_energy },

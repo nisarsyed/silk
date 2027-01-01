@@ -673,7 +673,7 @@ multiply-add:
 ## The global solver
 
 `SL_CLOTH_SOLVER_GLOBAL` is a second solver for the same equations, for cloth
-without contact so far. VBD moves one vertex at a time, so stiffness crosses
+without self contact so far. VBD moves one vertex at a time, so stiffness crosses
 the sheet slowly, and the stability rule answers with 34 to 128 substeps.
 That count sets the cost, and faster kernels cannot change it. The global
 solver moves the whole sheet at once and takes one substep.
@@ -750,6 +750,57 @@ Two other starts were tried. Moving on at the current velocity cut the error
 of 1 × 6 from about 65 to 45 mm but gained energy again. Extrapolating the
 last acceleration, as VBD's adaptive guess does, blew up.
 
+### Contact with colliders
+
+Each trial step moves vertices that entered a collider's shell back to its
+surface. A vertex the potential presses into the surface moves only along it,
+and the gradient along the normal is its load. Friction costs μ · load · slip
+inside the solve, handled as OWL-QN handles an L1 term (Andrew and Gao, 2007),
+so static friction holds exactly. Two vertex block sweeps over the vertices
+within 2 edges of a contact then let the cloth follow, before the line search
+judges the step. Nothing enters the matrix. With a collider the default is 4
+substeps of 4 iterations.
+
+Mean RMS distance from a converged run (16 substeps of 40 iterations) over
+0.8 s, median of 10 jittered runs on the coarse cloth and of 4 at 48×48. Times are one
+run on one thread of an Apple M4 Pro. μ = λ = 2·10³ N/m, damping 20, drag 0.6.
+
+| Scene | Cells | VBD error | Global error | VBD | Global |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Sheet over a rail | 24×24 | 100 mm | 84 mm | 1.8 ms | 1.1 ms |
+| | 48×48 | 96 mm | 119 mm | 14.6 ms | 4.5 ms |
+| Sheet over a sphere | 24×24 | 91 mm | 76 mm | 1.3 ms | 0.9 ms |
+| | 48×48 | 64 mm | 81 mm | 10.5 ms | 3.6 ms |
+| Landing on a slope | 16×16 | 59 mm | 37 mm | 0.8 ms | 0.9 ms |
+| | 48×48 | 62 mm | 128 mm | 21.4 ms | 9.5 ms |
+| Falling off a sphere's side | 24×24 | 294 mm | 46 mm | 1.6 ms | 0.8 ms |
+| | 48×48 | 272 mm | 120 mm | 12.6 ms | 3.3 ms |
+
+On coarse cloth it is both more accurate and, but for the slope, faster. On
+fine cloth it is 2 to 4 times faster and less accurate in three of the four:
+contact corrections cross few cells per sweep. Three sweeps over 3 edges gave
+95, 80, 75 and 86 mm at 48×48, for about a third more time in a browser.
+
+There, a 48×48 sheet falling over a ball takes 7.3 ms per step and 10 ms at
+worst (WebKit, same machine), against 17 and 18 ms for VBD.
+
+On the stiff drape with [speed spikes](#late-speed-spikes-on-stiff-drapes),
+over 24 jittered runs of 4 s, VBD passed 4 m/s in the last second in 9 runs
+and sank up to 0.59 of the cloth's thickness into the sphere. The global
+solver stayed under 1 m/s and outside the sphere in all 24.
+
+What did not work:
+
+- **Penalty springs, with their stiffness in the matrix.** The matrix has one
+  number per vertex pair, so it resists sliding as much as sinking: a sheet
+  slid 7 cm down a slope instead of 1.2 m. It also needs a factorization
+  whenever contact changes.
+- **No sweeps.** Moving one vertex to the surface stretches its triangles so
+  much that the line search halves the step 4 to 8 times. The error at 24×24
+  grew to 229, 81, 130 and 185 mm.
+- **1 substep.** Contact changes within a step. Cloth then looks calm but
+  floats down: a comparison with a converged run shows it, calmness does not.
+
 ### Keep the history, but not rounding
 
 L-BFGS learns the stiffness from its last 8 moves, and they carry over from
@@ -772,7 +823,13 @@ what rounding the coordinates can cause.
 
 ### Limits
 
-- **No contact.** The world rejects colliders and self contact.
+- **No self contact.** The world rejects it.
+- **Less accurate than VBD on fine cloth in contact**; see the table above.
+- **Falls too slowly onto colliders.** A 48×48 sheet dropped on a ball was
+  about 0.2 s late half way, though it settled within 2 mm of the converged
+  mean height. Stiffer cloth lags more.
+- **Much of the cloth in contact** costs the most, since the sweeps then cover
+  most of it: see the slope above.
 - **Peak stretch** next to a pinned corner is higher at one substep on fine
   cloth than the converged 5 to 7%: 13% at 128×128, though VBD reaches 28%.
 - **Energy.** Undamped cloth at μ = 2·10⁴ N/m still gained up to 1.4 J at

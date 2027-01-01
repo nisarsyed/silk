@@ -97,7 +97,7 @@
 <output id="live" for="cells wind"></output>
 
 <h2>Speed test</h2>
-<p>Times a swinging sheet at several sizes on this device. A frame at 60 per second lasts 16.7 ms, and drawing needs some of that too. It takes up to a minute on a phone; keep this page open.</p>
+<p>Times a sheet falling over a ball, then one swinging, at several sizes on this device. A frame at 60 per second lasts 16.7 ms, and drawing needs some of that too. It takes up to a minute on a phone; keep this page open.</p>
 <button id="run" type="button" disabled>Run speed test</button>
 <div class="scroll" id="results" hidden>
   <table>
@@ -173,10 +173,13 @@
       cloth.pause();
       try {
         const scenes = [
-          [32, 'global'], [48, 'global'], [64, 'global'], [96, 'global'],
-          [128, 'global'], [32, 'vbd'], [64, 'vbd'],
+          ...[32, 48, 64].map((cells) => ({ cells, solver: 'global', ball: true })),
+          { cells: 48, solver: 'vbd', ball: true },
+          ...[32, 48, 64, 96, 128].map((cells) => ({ cells, solver: 'global' })),
+          ...[32, 64].map((cells) => ({ cells, solver: 'vbd' })),
         ];
-        const nameOf = ([size, solver]) => `${size}×${size}${solver === 'vbd' ? ', old solver' : ''}`;
+        const nameOf = ({ cells: size, solver, ball }) =>
+          `${size}×${size}${ball ? ' over a ball' : ''}${solver === 'vbd' ? ', old solver' : ''}`;
         const announce = () => {
           const next = scenes[body.rows.length];
           if (next) $('run').textContent = `Testing ${nameOf(next)}…`;
@@ -184,7 +187,7 @@
         announce();
         await speedTest(scenes, (r) => {
           const values = [
-            nameOf([r.cells, r.solver]), `${r.ms.toFixed(2)} ms`, `${r.worst.toFixed(2)} ms`,
+            nameOf(r), `${r.ms.toFixed(2)} ms`, `${r.worst.toFixed(2)} ms`,
             `${Math.round((100 * r.ms) / (1000 / 60))}%`, r.hash,
           ];
           const row = body.insertRow();

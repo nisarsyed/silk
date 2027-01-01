@@ -126,8 +126,8 @@ with self contact. For each it reports milliseconds per step, nanoseconds per
 vertex-sweep, contacts, and a hash of the final state. Every
 scene runs twice, and the process exits nonzero if the hashes differ. With
 `--threads N`, each scene also runs on an N-thread pool, which must reproduce
-the serial hash. `--solver global` runs the contact-free scenes with the
-global solver. Use `--scene`, `--warmup`, and `--steps` to choose a smaller
+the serial hash. `--solver global` runs the scenes without self contact
+with the global solver. Use `--scene`, `--warmup`, and `--steps` to choose a smaller
 workload.
 
 On an Apple M4 Pro, a vertex-sweep costs about 100 ns on one thread.
@@ -140,7 +140,7 @@ faster than the vertex count:
 | 64×64 curtain | 68 | 27.6 ms | 14.0 ms |
 
 With the global solver the two curtains take 0.22 and 0.85 ms on one thread.
-It has no contact yet; see
+It handles colliders but not self contact yet; see
 [docs/solver.md](docs/solver.md#the-global-solver).
 
 Edge damping is still single-threaded, which limits the gain from threads.

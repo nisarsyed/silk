@@ -821,18 +821,18 @@ export async function mount(canvas, options = {}) {
 }
 
 // Times silk on this device, one cloth at a time: calls `report` with each
-// { cells, solver, ms, worst, hash } as it is done.
+// { cells, solver, ball, ms, worst, hash } as it is done.
 export async function speedTest(scenes, report) {
   const worker = startWorker();
   try {
-    for (const [id, [cells, solver]] of scenes.entries()) {
+    for (const [id, { cells, solver, ball = false }] of scenes.entries()) {
       report(await new Promise((resolve, reject) => {
         worker.onmessage = ({ data }) => {
           if (data.type === 'failed') reject(new Error(data.message));
           else resolve(data.result);
         };
         worker.onerror = (event) => reject(new Error(event.message || 'the solver could not start'));
-        worker.postMessage({ type: 'time', id, cells, solver });
+        worker.postMessage({ type: 'time', id, cells, solver, ball });
       }));
     }
   } finally {

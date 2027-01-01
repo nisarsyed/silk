@@ -116,6 +116,7 @@ struct sl_world_state {
     sl_vec3 gravity;
     sl_vec3 wind;
     uint32_t substep_count;
+    bool substep_default; /* the config left it to the solver */
     uint32_t iteration_count;
     float speed_max;
     float collision_stiffness;
@@ -204,7 +205,9 @@ struct sl_world_state {
     float *mass;            /* kg, > 0 */
     uint32_t *vertex_cloth; /* owning cloth index */
     uint8_t *pinned;        /* 0 or 1 */
-    uint8_t *contact;       /* 0 or 1: touched a collider in the latest sweep */
+    /* Not 0: touched a collider in the latest sweep. The global solver
+     * stores which one, plus 1. */
+    uint8_t *contact;
     uint8_t *color_scratch; /* cloth add only */
     uint32_t *color_order;  /* global vertex indices, see sl_cloth_record */
     /* CSR adjacency. Triangle references encode triangle * 3 + corner and

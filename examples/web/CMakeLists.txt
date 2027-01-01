@@ -20,7 +20,8 @@ set_target_properties(silk_web PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${web_dir}
 )
 
-set(web_files index.html page.html silk.js silk-worker.js page-cloth.js)
+set(web_files index.html page.html ball.html silk.js silk-worker.js
+    page-cloth.js silk-ball.js)
 set(web_outputs)
 foreach(file IN LISTS web_files)
     add_custom_command(

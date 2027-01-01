@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "arena.h"
+#include "global_contact.h"
 #include "world_internal.h"
 
 /* Stop once the predicted decrease is this fraction of the first one: the
@@ -38,6 +39,7 @@ void sl_global_layout(sl_global *g, uint32_t cloth_capacity,
     SL_TAKE(x, v);
     SL_TAKE(target, v);
     SL_TAKE(gradient, v);
+    SL_TAKE(slope, v);
     SL_TAKE(direction, v);
     SL_TAKE(x_last, v);
     SL_TAKE(gradient_last, v);
@@ -47,6 +49,11 @@ void sl_global_layout(sl_global *g, uint32_t cloth_capacity,
     }
     SL_TAKE(weight, v);
     SL_TAKE(diagonal, v);
+    SL_TAKE(contact, v);
+    SL_TAKE(anchor, v);
+    SL_TAKE(held, v);
+    SL_TAKE(near, v);
+    SL_TAKE(near_mark, v);
     SL_TAKE(corner, 2u * e); /* e is 3 per triangle */
 #undef SL_TAKE
 }
@@ -164,11 +171,6 @@ bool sl_global_cloth_add(sl_world_state *s, const sl_cloth_desc *d)
 void sl_global_invalidate(sl_world_state *s, uint32_t vertex)
 {
     s->global->cloths[s->vertex_cloth[vertex]].stale = true;
-}
-
-static inline float sl_lane4_dot(const sl_lane4 *a, const sl_lane4 *b)
-{
-    return a->v[0] * b->v[0] + a->v[1] * b->v[1] + a->v[2] * b->v[2];
 }
 
 /* Sum of a . b over n vertices. */
@@ -344,21 +346,35 @@ static double sl_rounding_energy(const sl_global *g, const sl_global_cloth *c)
     return sum * half_ulp * half_ulp;
 }
 
-/* direction = H gradient, H the L-BFGS inverse Hessian (two-loop
- * recursion; Nocedal & Wright, Algorithm 7.4). */
-static void sl_global_direction(sl_global *g, const sl_global_cloth *c)
+/* direction = H slope, H the L-BFGS inverse Hessian (two-loop recursion;
+ * Nocedal & Wright, Algorithm 7.4). The slope is the gradient, or with
+ * colliders g->slope; H then also skips the motion contact prevents. Returns
+ * slope . direction. */
+static double sl_global_direction(const sl_world_state *s, uint32_t cloth)
 {
+    sl_global *g = s->global;
+    const sl_global_cloth *c = &g->cloths[cloth];
+    const bool contact = s->collider_count > 0u;
+    const sl_lane4 *slope = g->gradient;
     const uint32_t v0 = c->factor.vertex_offset;
     const uint32_t n = c->factor.vertex_count;
     const uint32_t pairs =
         (c->pair_count < SL_GLOBAL_HISTORY) ? c->pair_count : SL_GLOBAL_HISTORY;
     sl_lane4 *d = g->direction + v0;
     double alpha[SL_GLOBAL_HISTORY];
-    memcpy(d, g->gradient + v0, n * sizeof(*d));
+    if (contact) {
+        memcpy(g->slope + v0, g->gradient + v0, n * sizeof(*d));
+        sl_contact_slope(s, cloth, g->slope);
+        slope = g->slope;
+    }
+    memcpy(d, slope + v0, n * sizeof(*d));
     for (uint32_t k = 0; k < pairs; k++) {
         const uint32_t p = (c->pair_count - 1u - k) % SL_GLOBAL_HISTORY;
         alpha[k] = sl_lanes_dot(g->step[p] + v0, d, n) / c->pair_curvature[p];
         sl_lanes_add(d, g->change[p] + v0, -(float)alpha[k], n);
+    }
+    if (contact) {
+        sl_contact_restrict(s, cloth, g->direction);
     }
     sl_factor_solve(&g->pool, &c->factor, d, d);
     for (uint32_t k = pairs; k > 0u; k--) {
@@ -367,14 +383,19 @@ static void sl_global_direction(sl_global *g, const sl_global_cloth *c)
             sl_lanes_dot(g->change[p] + v0, d, n) / c->pair_curvature[p];
         sl_lanes_add(d, g->step[p] + v0, (float)(alpha[k - 1u] - beta), n);
     }
+    if (contact) {
+        sl_contact_restrict(s, cloth, g->direction);
+    }
+    return sl_lanes_dot(slope + v0, d, n);
 }
 
 /* Moves x along -direction, halving the move until the potential falls
- * enough (Armijo, 1e-4 of the predicted decrease). slope is gradient .
- * direction. Leaves gradient and *energy at the new x, or restores x and
- * returns false. */
+ * enough (Armijo, 1e-4 of the predicted decrease). slope is what
+ * sl_global_direction returned, and rounding the energy that rounding can
+ * add. Leaves gradient and *energy at the new x, or restores x and returns
+ * false. */
 static bool sl_global_descend(sl_world_state *s, uint32_t cloth, double slope,
-                              double *energy)
+                              double rounding, double *energy)
 {
     sl_global *g = s->global;
     const uint32_t v0 = s->cloths[cloth].vertex_offset;
@@ -385,10 +406,22 @@ static bool sl_global_descend(sl_world_state *s, uint32_t cloth, double slope,
     const double noise = 1.0e-7 * fabs(*energy);
     float scale = 1.0f;
     for (uint32_t k = 0; k <= SL_GLOBAL_BACKTRACK_COUNT; k++) {
+        /* Below rounding the energies no longer say whether a move helps.
+         * With colliders each trial is dear, and cloth lying still tried
+         * 10 of them per substep, all in vain. */
+        if (s->collider_count > 0u && (double)scale * slope <= rounding) {
+            break;
+        }
         memcpy(g->x + v0, g->x_last + v0, n * sizeof(*g->x));
         sl_lanes_add(g->x + v0, g->direction + v0, -scale, n);
-        const double trial = sl_global_gradient(s, cloth);
-        if (trial <= *energy - 1.0e-4 * (double)scale * slope + noise) {
+        double fall = (double)scale * slope;
+        double friction = 0.0;
+        if (s->collider_count > 0u) {
+            fall = sl_contact_project(s, cloth);
+            friction = sl_contact_friction(s, cloth);
+        }
+        const double trial = sl_global_gradient(s, cloth) + friction;
+        if (trial <= *energy - 1.0e-4 * fall + noise) {
             *energy = trial;
             return true;
         }
@@ -403,8 +436,11 @@ static bool sl_global_descend(sl_world_state *s, uint32_t cloth, double slope,
  * curvature exceeds noise. Positive curvature keeps the inverse Hessian
  * positive definite, and a pair within rounding noise says nothing about the
  * cloth but would steer the steps until it is replaced. */
-static void sl_global_remember(sl_global *g, sl_global_cloth *c, double noise)
+static void sl_global_remember(const sl_world_state *s, uint32_t cloth,
+                               double noise)
 {
+    sl_global *g = s->global;
+    sl_global_cloth *c = &g->cloths[cloth];
     const uint32_t v0 = c->factor.vertex_offset;
     const uint32_t n = c->factor.vertex_count;
     const uint32_t p = c->pair_count % SL_GLOBAL_HISTORY;
@@ -415,6 +451,11 @@ static void sl_global_remember(sl_global *g, sl_global_cloth *c, double noise)
             g->gradient_last[i].v[l] =
                 g->gradient[i].v[l] - g->gradient_last[i].v[l];
         }
+    }
+    if (s->collider_count > 0u) {
+        /* What the colliders carry is not the cloth's stiffness. */
+        sl_contact_restrict(s, cloth, g->x_last);
+        sl_contact_restrict(s, cloth, g->gradient_last);
     }
     const double curvature =
         sl_lanes_dot(g->x_last + v0, g->gradient_last + v0, n);
@@ -460,13 +501,18 @@ static void sl_global_solve_cloth(sl_world_state *s, uint32_t cloth, float h)
         c->stale = false;
         c->pair_count = 0u;
     }
+    const bool contact = s->collider_count > 0u;
+    if (contact) {
+        sl_contact_begin(s, cloth);
+    }
     double energy = sl_global_gradient(s, cloth);
-    const double noise = SL_GLOBAL_NOISE * sl_rounding_energy(g, c);
+    if (contact) {
+        energy += sl_contact_update(s, cloth);
+    }
+    const double rounding = sl_rounding_energy(g, c);
     double slope_first = 0.0;
     for (uint32_t it = 0; it < s->iteration_count; it++) {
-        sl_global_direction(g, c);
-        const double slope =
-            sl_lanes_dot(g->gradient + v0, g->direction + v0, n);
+        const double slope = sl_global_direction(s, cloth);
         if (!(slope >= 0.0) && c->pair_count > 0u) {
             /* Uphill, by rounding: the history cannot be trusted. */
             c->pair_count = 0u;
@@ -477,8 +523,13 @@ static void sl_global_solve_cloth(sl_world_state *s, uint32_t cloth, float h)
         if (!(slope > SL_GLOBAL_SLOPE_MIN * slope_first)) {
             break;
         }
-        if (sl_global_descend(s, cloth, slope, &energy)) {
-            sl_global_remember(g, c, noise);
+        if (sl_global_descend(s, cloth, slope, rounding, &energy)) {
+            sl_global_remember(s, cloth, SL_GLOBAL_NOISE * rounding);
+            if (contact) {
+                /* The loads follow the gradient, friction the loads. */
+                energy -= sl_contact_friction(s, cloth);
+                energy += sl_contact_update(s, cloth);
+            }
         } else if (c->pair_count > 0u) {
             /* Old curvature misled the step: start again from the matrix,
              * and forget the decrease it promised. */

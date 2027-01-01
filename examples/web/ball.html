@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>silk: a sheet over a ball</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #08090a; --surface: #0f1113; --line: #2b3038;
+    --bright: #e2e8ee; --muted: #8b959e; --accent: #6cb8dc;
+    --cloth: #2c6a8c; --ball: #d9774f;
+    --mono: ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace;
+  }
+  [data-theme="light"] {
+    --bg: #f5f8fa; --surface: #e8eef2; --line: #bcc6d0;
+    --bright: #121820; --muted: #5b666f; --accent: #3878a0;
+    --cloth: #3f86ac; --ball: #d9774f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto; max-width: 60rem; padding: 16px;
+    background: var(--bg); color: var(--muted); font: 1rem/1.45 system-ui, sans-serif;
+  }
+  header { display: flex; align-items: center; gap: 16px; }
+  h1 { margin: 0 auto 0 0; font: 700 1.25rem var(--mono); color: var(--bright); }
+  canvas {
+    display: block; width: 100%; aspect-ratio: 5 / 4; max-height: min(66vh, 40rem);
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  }
+  @media (max-width: 40rem) { canvas { aspect-ratio: 1; } }
+  p { margin: 8px 0 16px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; }
+  label { display: grid; gap: 4px; font-size: 0.875rem; }
+  select, button {
+    font: inherit; color: var(--bright); min-height: 44px; padding: 0 12px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+  }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  output { display: block; margin-top: 16px; font: 0.875rem var(--mono); font-variant-numeric: tabular-nums; min-height: 3em; }
+  [hidden] { display: none !important; }
+</style>
+<script>
+  if (matchMedia('(prefers-color-scheme: light)').matches) document.documentElement.dataset.theme = 'light';
+</script>
+</head>
+<body>
+<header>
+  <h1>silk</h1>
+  <button id="theme" type="button">Light or dark</button>
+</header>
+<canvas id="scene" role="img" aria-label="A checked sheet falling over a ball"></canvas>
+<p id="problem" role="alert" hidden></p>
+<p>Drag the ball, even through the cloth on it. Drag the cloth anywhere else to pull it.</p>
+<div class="controls">
+  <button id="reset" type="button">Drop it again</button>
+  <label>Detail
+    <select id="cells">
+      <option value="32">32×32</option>
+      <option value="48" selected>48×48</option>
+      <option value="64">64×64</option>
+    </select>
+  </label>
+</div>
+<output id="live"></output>
+
+<script type="module">
+  import { median } from './silk.js';
+  import { mountBall } from './silk-ball.js';
+
+  const $ = (id) => document.getElementById(id);
+  $('theme').onclick = () => {
+    const root = document.documentElement;
+    root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
+  };
+  try {
+    const scene = await mountBall($('scene'), { cells: Number($('cells').value) });
+    window.scene = scene;
+    $('reset').onclick = () => scene.reset();
+    $('cells').onchange = (event) => scene.resize(Number(event.target.value));
+    setInterval(() => {
+      const { steps, frames } = scene.stats;
+      if (scene.asleep || frames.length < 20) return; // keep the last numbers
+      $('live').textContent = `${Math.round(1000 / median(frames))} frames per second, ` +
+        `${median(steps).toFixed(1)} ms per step, slowest ${Math.max(...steps).toFixed(1)} ms`;
+    }, 500);
+  } catch (error) {
+    $('scene').hidden = true;
+    $('problem').hidden = false;
+    $('problem').textContent = `The scene could not start: ${error.message}`;
+    throw error;
+  }
+</script>
+</body>
+</html>
