@@ -447,6 +447,15 @@ static double sl_group_friction(const sl_world_state *s, const sl_group *q)
     return energy;
 }
 
+static bool sl_group_hold(sl_world_state *s, const sl_group *q)
+{
+    bool any = false;
+    for (uint32_t k = q->first; q->collide && k < q->end; k++) {
+        any = sl_contact_hold(s, k) || any;
+    }
+    return any;
+}
+
 static double sl_group_update(sl_world_state *s, const sl_group *q)
 {
     double energy = 0.0;
@@ -669,7 +678,7 @@ static void sl_global_solve_group(sl_world_state *s, const sl_group *q, float h)
              * and forget the decrease it promised. */
             c->pair_count = 0u;
             slope_first = 0.0;
-        } else {
+        } else if (!sl_group_hold(s, q)) {
             break; /* at the minimum, to rounding */
         }
     }

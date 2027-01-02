@@ -216,6 +216,62 @@ void sl_contact_restrict(const sl_world_state *s, uint32_t cloth, sl_lane4 *a)
     }
 }
 
+/* Where contact and friction let vertex i get on its way from last to x. */
+static sl_vec3 sl_contact_move(const sl_world_state *s,
+                               const sl_cloth_record *rec, uint32_t i,
+                               sl_vec3 last, sl_vec3 gradient, sl_vec3 x,
+                               bool sweeps)
+{
+    const sl_global *g = s->global;
+    sl_vec3 way = sl_vec3_zero();
+    if (s->contact[i] != 0u) {
+        way = sl_slide(g, i, last);
+        if (!(sl_vec3_length_sq(way) > 0.0f)) {
+            way = sl_vec3_neg(sl_drive(g, i, last, gradient));
+            const float length_sq = sl_vec3_length_sq(way);
+            if (!sweeps && length_sq > 0.0f) {
+                /* Friction resists a vertex that leaves its anchor by more
+                 * than sl_drive says, unless it goes the way it is driven.
+                 * The first trial may still be right: cloth that slides
+                 * together does not go where each vertex is driven. */
+                const float along = sl_vec3_dot(sl_vec3_sub(x, last), way);
+                x = sl_vec3_mul_add(last, way, along / length_sq);
+            }
+        }
+    }
+    x = sl_push_out(s, rec->thickness, s->contact[i], x, sweeps ? NULL : &last);
+    /* A slide that turns back stops at the anchor. */
+    if (s->contact[i] != 0u && sl_vec3_dot(sl_slide(g, i, x), way) <= 0.0f) {
+        x = sl_lane_get(g->anchor[i]);
+    }
+    return x;
+}
+
+bool sl_contact_hold(sl_world_state *s, uint32_t cloth)
+{
+    sl_global *g = s->global;
+    const sl_cloth_record *rec = &s->cloths[cloth];
+    bool any = false;
+    for (uint32_t i = rec->vertex_offset;
+         i < rec->vertex_offset + rec->vertex_count; i++) {
+        const sl_vec3 x = sl_lane_get(g->x[i]);
+        if (s->contact[i] == 0u || g->held[i] != 0u ||
+            sl_vec3_length_sq(sl_slide(g, i, x)) > 0.0f) {
+            continue;
+        }
+        const sl_vec3 step = sl_lane_get(g->direction[i]);
+        const sl_vec3 to =
+            sl_contact_move(s, rec, i, x, sl_lane_get(g->gradient[i]),
+                            sl_vec3_sub(x, step), false);
+        if (sl_vec3_length_sq(sl_vec3_sub(to, x)) <=
+            0.25f * sl_vec3_length_sq(step)) {
+            g->held[i] = 1u;
+            any = true;
+        }
+    }
+    return any;
+}
+
 /* Force on vertex i at x, without contact, and its Hessian block. The same
  * as sl_membrane_vertex and the bending row, in loops over four lanes: with
  * those the sweeps took half of a step in a browser. */
@@ -399,21 +455,10 @@ bool sl_contact_project(sl_world_state *s, uint32_t cloth, bool sweeps)
         if (s->pinned[i] != 0u || g->held[i] != 0u) {
             continue;
         }
-        const sl_vec3 last = sl_lane_get(g->x_last[i]);
-        sl_vec3 x = sl_push_out(s, rec->thickness, s->contact[i],
-                                sl_lane_get(g->x[i]), sweeps ? NULL : &last);
-        if (s->contact[i] != 0u) {
-            /* A slide that turns back stops at the anchor. */
-            sl_vec3 way = sl_slide(g, i, last);
-            if (!(sl_vec3_length_sq(way) > 0.0f)) {
-                way = sl_vec3_neg(
-                    sl_drive(g, i, last, sl_lane_get(g->gradient_last[i])));
-            }
-            if (sl_vec3_dot(sl_slide(g, i, x), way) <= 0.0f) {
-                x = sl_lane_get(g->anchor[i]);
-            }
-        }
-        sl_lane_set(&g->x[i], x);
+        sl_lane_set(&g->x[i],
+                    sl_contact_move(s, rec, i, sl_lane_get(g->x_last[i]),
+                                    sl_lane_get(g->gradient_last[i]),
+                                    sl_lane_get(g->x[i]), sweeps));
     }
     if (!sweeps) {
         return false;

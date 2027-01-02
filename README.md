@@ -148,7 +148,7 @@ faster than the vertex count:
 | 64×64 curtain | 68 | 27.6 ms | 14.0 ms |
 
 With the global solver the two curtains take 0.22 and 0.85 ms on one thread,
-and the pile 10 ms instead of 54. Cloth folds up more slowly with it; see
+and the pile 11 ms instead of 54. Cloth folds up more slowly with it; see
 [docs/solver.md](docs/solver.md#the-global-solver).
 
 Edge damping is still single-threaded, which limits the gain from threads.
@@ -233,7 +233,7 @@ embedded, installed, and relocated consumers.
 
 - **Self-contact cost.** Self contact costs 1.3× to 4× the contact-free
   step, rising with how many layers touch: three piled sheets take about
-  50 ms per step, or 10 ms with the global solver. Pinned vertices are moved by the caller and are not
+  50 ms per step, or 11 ms with the global solver. Pinned vertices are moved by the caller and are not
   bounded, so a pin dragged through cloth can still cross it. See
   [docs/solver.md](docs/solver.md#self-contact-offset-geometric-contact).
 - **Analytic colliders only.** Colliders are planes, spheres, and capsules,

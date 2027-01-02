@@ -18,10 +18,16 @@
 #define WEB_GRAB_RADIUS 0.05f
 /* Total over the grabbed patch: a 0.3 kg cloth hangs about 1 cm below it. */
 #define WEB_GRAB_STIFFNESS 300.0f
+/* Hardest the pointer pulls, N: 5 to 8 times the cloth's weight. Without a
+ * limit it reached 335 N, which stretched the cloth over the ball by up to 29%
+ * and flung it back when let go; now that is 4%. */
+#define WEB_GRAB_FORCE 15.0f
 #define WEB_GRAB_COUNT_MAX 512u
-/* Fastest a pin or the pointer drags the cloth, m/s. */
+/* Fastest a pin or the pointer drags the cloth, m/s. At 8 the pointer bunches
+ * it up so tightly that the smooth surface drawn through its points crosses
+ * itself, although the cloth does not. */
 #define WEB_PIN_SPEED 2.0f
-#define WEB_GRAB_SPEED 8.0f
+#define WEB_GRAB_SPEED 3.0f
 #define WEB_BALL_RADIUS 0.22f
 /* Where the page behind a falling one is drawn; see page-cloth.js. */
 #define WEB_WALL_Z (-0.12f)
@@ -121,9 +127,9 @@ static sl_cloth_desc web_material(void)
 }
 
 /* Starts world with a sheet of cells by rows, its corner at origin and its
- * edges along u and v, bowed by `bow` meters along z. `self` lets it touch
- * itself. 0 substeps or iterations selects silk's own number. False leaves
- * nothing to destroy. */
+ * edges along u and v, bowed by `bow` meters along z. With `self` it cannot
+ * pass through itself. 0 substeps or iterations selects silk's own number.
+ * False leaves nothing to destroy. */
 static bool web_sheet(sl_world *world, sl_cloth_solver solver,
                       uint32_t substeps, uint32_t iterations, sl_vec3 origin,
                       sl_vec3 u, sl_vec3 v, uint32_t cells, uint32_t rows,
@@ -169,8 +175,8 @@ static bool web_sheet(sl_world *world, sl_cloth_solver solver,
  * along its top edge. Pins sit `gather` times as far apart as on the flat
  * cloth and alternate by `fold` meters in depth, so that it hangs in folds;
  * 1 and 0 leave it flat. If `lands` is set, there is a floor at its foot and a
- * wall behind it, and it can touch itself, so that it ends up in a heap when
- * let go. Returns 0 on failure. */
+ * wall behind it, so that it ends up in a heap when let go. Returns 0 on
+ * failure. */
 EMSCRIPTEN_KEEPALIVE int web_create(uint32_t cells, uint32_t rows, float width,
                                     float height, float gather, float fold,
                                     int lands)
@@ -187,7 +193,7 @@ EMSCRIPTEN_KEEPALIVE int web_create(uint32_t cells, uint32_t rows, float width,
                    sl_vec3_make(-0.5f * width, 0.5f * height, 0.0f),
                    sl_vec3_make(width, 0.0f, 0.0f),
                    sl_vec3_make(0.0f, -height, 0.0f), cells, rows, 0.0f,
-                   lands != 0)) {
+                   true)) {
         web_destroy();
         return 0;
     }
@@ -255,7 +261,7 @@ EMSCRIPTEN_KEEPALIVE int web_ball_create(uint32_t cells)
         !web_sheet(&web.world, SL_CLOTH_SOLVER_GLOBAL, 1u, 0u,
                    sl_vec3_make(-0.5f, 0.95f, -0.5f),
                    sl_vec3_make(1.0f, 0.0f, 0.0f),
-                   sl_vec3_make(0.0f, 0.0f, 1.0f), cells, cells, 0.0f, false) ||
+                   sl_vec3_make(0.0f, 0.0f, 1.0f), cells, cells, 0.0f, true) ||
         !sl_world_collider_add(&web.world, &ball, &id) ||
         !sl_world_collider_add(&web.world, &ground, &id)) {
         web_destroy();
@@ -300,8 +306,16 @@ static void web_move_anchors(float dt)
         }
     }
     if (web.grabbing) {
+        sl_vec3 held = sl_vec3_zero(); /* where the patch is */
+        for (uint32_t k = 0; k < web.grab_count; k++) {
+            held = sl_vec3_mul_add(
+                held, sl_vec3_sub(x[web.grab_vertices[k]], web.grab_offsets[k]),
+                1.0f / (float)web.grab_count);
+        }
         web.grab_point =
             web_toward(web.grab_point, web.grab_goal, WEB_GRAB_SPEED * dt);
+        web.grab_point = web_toward(held, web.grab_point,
+                                    WEB_GRAB_FORCE / WEB_GRAB_STIFFNESS);
         for (uint32_t k = 0; k < web.grab_count; k++) {
             (void)sl_world_vertex_target_set(
                 &web.world, 0u, web.grab_vertices[k],

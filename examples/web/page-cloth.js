@@ -308,7 +308,7 @@ export function pageCloth({ flip, fallPace = 0.7, lands = true }) {
   let ready; // the promise of `prepare`
   let worker;
   let gpu;
-  let detail = 96; // cells along the window's longer side
+  let detail = 48; // cells along the window's longer side, when hanging
   let run = 0; // counts sheets, to drop answers about an earlier one
   let answer; // resolves the hanging under way
   let sheet = null; // the sheet in use; see `cover`
@@ -354,8 +354,7 @@ export function pageCloth({ flip, fallPace = 0.7, lands = true }) {
         else if (data.type === 'hung') answer.resolve(data);
         else if (sheet) { sheet.busy = false; sheet.ahead = data; }
       };
-      const start = matchMedia('(pointer: coarse)').matches ? 64 : 96;
-      ({ cells: detail } = await ask({ cells: start, auto: true }));
+      ({ cells: detail } = await ask({ cells: detail, auto: true }));
       setUp();
       document.body.append(canvas);
     })();
@@ -375,7 +374,7 @@ export function pageCloth({ flip, fallPace = 0.7, lands = true }) {
     const scale = Math.min(devicePixelRatio || 1, 3, PIXELS_MAX / Math.max(width, height),
       gl.getParameter(gl.MAX_TEXTURE_SIZE) / Math.max(width, height));
     const meters = LONG_SIDE / Math.max(width, height); // per CSS pixel
-    const along = landing ? Math.max(32, Math.round(detail * 2 / 3 / 8) * 8) : detail; // folds cost time
+    const along = landing ? 8 * Math.round(detail / 6) : detail; // a heap has finer folds
     const cells = Math.max(16, 8 * Math.round((along * Math.min(1, width / height)) / 8));
     const shape = { width: width * meters, height: height * meters, gather: 1, fold: 0 };
     const [hung, picture] = await Promise.all([

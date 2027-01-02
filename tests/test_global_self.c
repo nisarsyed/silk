@@ -1,4 +1,5 @@
 #include <math.h>
+#include <string.h>
 
 #include "crossings.h"
 #include "fixture.h"
@@ -174,6 +175,56 @@ static void test_fast_cloth_never_passes_through(void)
     SL_EXPECT(dropped > 0u);
 }
 
+static void test_cloth_pulled_hard_never_passes_through(void)
+{
+    /* A patch pulled 0.4 m through a sheet held by its rim, and about. Their
+     * edges end up micrometers apart while they slide, where the slightest
+     * tilt of the plane between them lets one through. With room for 200
+     * contacts most are dropped, also between neighbours in one cloth. */
+    for (uint32_t k = 0; k < 2u; k++) {
+        sl_world world = { 0 };
+        sl_world_config c = sl_test_config(300u, 500u);
+        c.solver = SL_CLOTH_SOLVER_GLOBAL;
+        c.self_contact_capacity = (k == 0u) ? 4096u : 200u;
+        const float thickness = sl_test_cloth_desc().thickness;
+        uint32_t below = 0;
+        uint32_t above = 0;
+        SL_EXPECT(sl_world_init(&world, &c));
+        SL_EXPECT(sl_add_patch(&world, sl_vec3_make(-0.4f, 0.0f, -0.4f),
+                               sl_vec3_make(0.8f, 0.0f, 0.0f),
+                               sl_vec3_make(0.0f, 0.0f, 0.8f), 12u, 12u,
+                               thickness, 0.5f, &below));
+        SL_EXPECT(sl_add_patch(&world, sl_vec3_make(-0.1f, 0.03f, -0.3f),
+                               sl_vec3_make(0.3f, 0.0f, 0.2f),
+                               sl_vec3_make(-0.2f, 0.0f, 0.3f), 7u, 7u,
+                               thickness, 0.5f, &above));
+        for (uint32_t i = 0; i < 169u; i++) {
+            if (i % 13u == 0u || i % 13u == 12u || i < 13u || i >= 156u) {
+                SL_EXPECT(sl_world_vertex_pin_set(&world, below, i, true));
+            }
+        }
+        sl_vec3 home[64];
+        memcpy(home, sl_world_cloth_positions(&world, above), sizeof(home));
+        for (uint32_t i = 0; i < 64u; i++) {
+            SL_EXPECT(sl_world_vertex_attach_set(&world, above, i, 80.0f));
+        }
+        uint32_t crossings = 0;
+        for (uint32_t step = 0; step < 40u; step++) {
+            const float t = (float)step * SL_TEST_DT;
+            const sl_vec3 by = sl_vec3_make(0.15f * sinf(9.0f * t), -0.4f,
+                                            0.15f * sinf(13.0f * t));
+            for (uint32_t i = 0; i < 64u; i++) {
+                SL_EXPECT(sl_world_vertex_target_set(&world, above, i,
+                                                     sl_vec3_add(home[i], by)));
+            }
+            sl_world_step(&world, SL_TEST_DT);
+            crossings += sl_crossings(world.state);
+        }
+        SL_EXPECT_INT_EQ(crossings, 0);
+        sl_world_destroy(&world);
+    }
+}
+
 static void test_cloth_holds_or_slides_on_cloth(void)
 {
     /* A patch on a pinned sheet at 20 degrees, tan = 0.364. At mu = 0.8 it
@@ -238,6 +289,7 @@ static void test_contact_repeats_exactly(void)
 static const sl_test_case k_cases[] = {
     { "stops_only_in_balance", test_cloth_stops_only_in_balance },
     { "fast_cloth_uncrossed", test_fast_cloth_never_passes_through },
+    { "hard_pull_uncrossed", test_cloth_pulled_hard_never_passes_through },
     { "cloth_slides_on_cloth", test_cloth_holds_or_slides_on_cloth },
     { "repeats_exactly", test_contact_repeats_exactly },
 };

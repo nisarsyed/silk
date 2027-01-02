@@ -418,8 +418,7 @@ export async function mount(canvas, options = {}) {
     state.run++;
     const done = new Promise((resolve, reject) => { hung = { resolve, reject }; });
     const auto = state.cells === 'auto';
-    // Phones get a cloth that suits a small screen.
-    const cells = auto ? (matchMedia('(pointer: coarse)').matches ? 64 : 96) : state.cells;
+    const cells = auto ? 48 : state.cells;
     worker.postMessage({ type: 'hang', run: state.run, cells, auto, wind: state.wind });
     return done;
   }

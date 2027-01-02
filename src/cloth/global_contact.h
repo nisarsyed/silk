@@ -45,6 +45,12 @@ void sl_contact_slope(const sl_world_state *state, uint32_t cloth,
 void sl_contact_restrict(const sl_world_state *state, uint32_t cloth,
                          sl_lane4 *a);
 
+/* Holds the vertices at rest that get less than half as far as the direction
+ * takes them: it points against the way they are driven, or into a second
+ * collider. The rest of it counts on their moving, and may be no help without.
+ * Returns whether there were any. */
+bool sl_contact_hold(sl_world_state *state, uint32_t cloth);
+
 /* Makes x, a trial step from x_last, respect contact and friction. With
  * `sweeps` it then also settles the vertices near contact one at a time,
  * which helps most moves but need not lower the energy, and returns whether

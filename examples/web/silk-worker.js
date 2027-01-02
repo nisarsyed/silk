@@ -1,7 +1,7 @@
 // Runs silk away from the page's thread, so that scrolling and touch stay
 // smooth even when a step is slow. silk.js starts it and talks to it.
 
-const STEP_SLOW = 6; // ms; a slower device gets a coarser cloth
+const STEP_SLOW = 4; // ms at ease; pulled into folds, a step takes 3 to 4 times as long
 const SIZES = [96, 64, 48, 32];
 // The pins are gathered, so it hangs in folds. Meters; see web_create.
 const CURTAIN = { width: 1.6, height: 1, gather: 0.93, fold: 0.018 };
