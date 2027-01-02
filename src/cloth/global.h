@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "factor.h"
+#include "global_self.h"
 #include "silk/world.h"
 
 /* The global cloth solver (SL_CLOTH_SOLVER_GLOBAL): L-BFGS on the
@@ -28,6 +29,7 @@
 typedef struct sl_global_cloth {
     sl_factor factor;
     uint32_t pair_count; /* accepted since the history was cleared */
+    float reach;         /* share of a later move that lowers the energy most */
     double pair_curvature[SL_GLOBAL_HISTORY]; /* step . change */
     float h;                                  /* s, of the factorization */
     bool stale; /* pins or attachments changed since */
@@ -55,10 +57,11 @@ typedef struct sl_global {
     uint8_t *held;     /* 1 while static friction holds the vertex */
     uint32_t *near;    /* vertices to relax */
     uint8_t *near_mark;
+    sl_near near_cloth; /* self contact (global_self.h) */
 } sl_global;
 
 void sl_global_size(sl_global *g, uint32_t vertex_capacity,
-                    uint32_t triangle_capacity);
+                    uint32_t triangle_capacity, uint32_t touch_capacity);
 void sl_global_layout(sl_global *g, uint32_t cloth_capacity,
                       unsigned char *base, size_t *cursor);
 

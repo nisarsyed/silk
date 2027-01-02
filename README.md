@@ -22,7 +22,7 @@ silk provides:
 - Penetration-free self contact and cloth-cloth contact using Offset
   Geometric Contact (Chen et al., SIGGRAPH 2025), without continuous
   collision detection. Turn it on with `self_contact_capacity`.
-- A second, much faster solver for cloth without contact, chosen with
+- A second, much faster solver, chosen with
   `config.solver = SL_CLOTH_SOLVER_GLOBAL` (experimental).
 - Gravity, wind, and quadratic aerodynamic drag, plus edge stretch damping
   that never damps rigid motion.
@@ -126,9 +126,8 @@ with self contact. For each it reports milliseconds per step, nanoseconds per
 vertex-sweep, contacts, and a hash of the final state. Every
 scene runs twice, and the process exits nonzero if the hashes differ. With
 `--threads N`, each scene also runs on an N-thread pool, which must reproduce
-the serial hash. `--solver global` runs the scenes without self contact
-with the global solver. Use `--scene`, `--warmup`, and `--steps` to choose a smaller
-workload.
+the serial hash. `--solver global` uses the global solver. Use `--scene`,
+`--warmup`, and `--steps` to choose a smaller workload.
 
 On an Apple M4 Pro, a vertex-sweep costs about 100 ns on one thread.
 Substeps scale with resolution under the stability rule, so cost grows
@@ -139,8 +138,8 @@ faster than the vertex count:
 | 32×32 curtain | 34 | 3.4 ms | 2.3 ms |
 | 64×64 curtain | 68 | 27.6 ms | 14.0 ms |
 
-With the global solver the two curtains take 0.22 and 0.85 ms on one thread.
-It handles colliders but not self contact yet; see
+With the global solver the two curtains take 0.22 and 0.85 ms on one thread,
+and the pile 10 ms instead of 54. Cloth folds up more slowly with it; see
 [docs/solver.md](docs/solver.md#the-global-solver).
 
 Edge damping is still single-threaded, which limits the gain from threads.
@@ -225,7 +224,7 @@ embedded, installed, and relocated consumers.
 
 - **Self-contact cost.** Self contact costs 1.3× to 4× the contact-free
   step, rising with how many layers touch: three piled sheets take about
-  50 ms per step. Pinned vertices are moved by the caller and are not
+  50 ms per step, or 10 ms with the global solver. Pinned vertices are moved by the caller and are not
   bounded, so a pin dragged through cloth can still cross it. See
   [docs/solver.md](docs/solver.md#self-contact-offset-geometric-contact).
 - **Analytic colliders only.** Colliders are planes, spheres, and capsules,

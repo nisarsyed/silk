@@ -49,7 +49,7 @@ static size_t sl_world_layout(sl_world_state *s, unsigned char *base)
         sl_global_layout(s->global, s->cloth_capacity, base, &at);
     }
     /* Self contact: nothing when the capacity is 0. */
-    const size_t pc = s->pair_capacity;
+    const size_t pc = (s->global == NULL) ? s->pair_capacity : 0u;
     const size_t on = (pc > 0u) ? 1u : 0u;
     const size_t tri_bvh = on * t;
     const size_t edge_bvh = on * (size_t)s->edge_capacity;
@@ -148,8 +148,6 @@ bool sl_world_init(sl_world *world, const sl_world_config *config)
         config->iteration_count > SL_ITERATION_COUNT_MAX ||
         (config->solver != SL_CLOTH_SOLVER_VBD &&
          config->solver != SL_CLOTH_SOLVER_GLOBAL) ||
-        (config->solver == SL_CLOTH_SOLVER_GLOBAL &&
-         config->self_contact_capacity > 0u) ||
         !sl_vec3_is_finite(config->gravity) ||
         !sl_vec3_is_finite(config->wind) ||
         !sl_positive_or_default(config->speed_max, SL_SPEED_MAX_DEFAULT,
@@ -190,7 +188,8 @@ bool sl_world_init(sl_world *world, const sl_world_config *config)
     sl_global global;
     memset(&global, 0, sizeof(global));
     if (use_global) {
-        sl_global_size(&global, s.vertex_capacity, s.triangle_capacity);
+        sl_global_size(&global, s.vertex_capacity, s.triangle_capacity,
+                       s.pair_capacity);
         s.global = &global;
     }
     const size_t bytes = sl_world_layout(&s, NULL);
@@ -451,7 +450,7 @@ uint32_t sl_world_vertex_flags(const sl_world *world, uint32_t cloth,
     if (s->contact[i] != 0u) {
         flags |= SL_VERTEX_COLLIDER_CONTACT;
     }
-    if (sl_self_enabled(s) && s->at_bound[i] != 0u) {
+    if (sl_self_enabled(s) && s->global == NULL && s->at_bound[i] != 0u) {
         flags |= SL_VERTEX_AT_BOUND;
     }
     return flags;
@@ -464,6 +463,17 @@ uint32_t sl_world_self_contacts(const sl_world *world,
     SL_ASSERT(contacts != NULL || capacity == 0u);
     const sl_world_state *s = world->state;
     uint32_t written = 0u;
+    if (s->global != NULL) {
+        const sl_near *n = &s->global->near_cloth;
+        for (; written < n->touch_count && written < capacity; written++) {
+            sl_self_contact *out = &contacts[written];
+            sl_near_touch_points(s, written, &out->point_a, &out->point_b);
+            out->kind = n->touch[written].edges ? SL_SELF_CONTACT_EDGE_EDGE
+                                                : SL_SELF_CONTACT_VERTEX_FACET;
+            out->radius = n->touch[written].radius;
+        }
+        return written;
+    }
     for (uint32_t k = 0; k < s->pair_count && written < capacity; k++) {
         sl_self_contact *out = &contacts[written];
         if (!sl_self_pair_points(s, k, &out->point_a, &out->point_b)) {
@@ -502,7 +512,8 @@ sl_world_stats sl_world_stats_get(const sl_world *world)
     stats.substep_count = s->substep_count_last;
     stats.substep_limited = s->substep_limited;
     stats.stiffness_rate_max = s->stiffness_rate_max;
-    stats.self_contact_count = s->pair_count;
+    stats.self_contact_count =
+        (s->global != NULL) ? s->global->near_cloth.touch_count : s->pair_count;
     stats.self_contact_capacity = s->pair_capacity;
     stats.self_detection_count = s->self_detections;
     stats.self_contact_dropped = s->self_dropped;

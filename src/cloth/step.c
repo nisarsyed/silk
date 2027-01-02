@@ -30,7 +30,7 @@ void sl_world_step(sl_world *world, float dt)
             s->pin_origin[i] = s->position[i];
         }
     }
-    if (sl_self_enabled(s)) {
+    if (sl_self_enabled(s) && s->global == NULL) {
         /* One detection per step. The paper widens the query by the
          * inertial motion; with translation-relative bounds only motion
          * relative to the cloth's mean matters, dt |v - mean(v)|. Bounds

@@ -8,7 +8,9 @@
 // `flip` switches the page's theme, and switches it back when called again.
 // Elements marked data-not-cloth stay out of the picture. `fallPace` is how
 // fast the page falls, where 1 is the true speed of a sheet 1.6 m long. A
-// slower fall looks like a larger sheet.
+// slower fall looks like a larger sheet. With `lands` it folds up into a
+// heap at the foot of the window before it drops out of view; otherwise it
+// falls straight through.
 
 import {
   EYE, LIGHT, SHADOW_FRAGMENT, SHADOW_SIZE, SHADOW_VERTEX, STEP, SURFACE,
@@ -18,6 +20,9 @@ import {
 const LONG_SIDE = 1.6; // m, of the window
 const PINS = 9; // along the top; see web.c
 const PIXELS_MAX = 4096;
+const WALL = -0.12; // m, depth of the page behind; see web.c
+const LOOK_DOWN = 0.04; // m the camera sinks during a fall, to see the heap
+const HEAP_TIME = 2.2; // s of its own time until the heap drops out of view
 
 const PAGE_VERTEX = `${SURFACE}
 uniform vec4 u_view;
@@ -272,6 +277,18 @@ async function photograph(width, height, scale) {
   return sheet;
 }
 
+// How far the page shows below the window, CSS pixels. Since version 26, Safari
+// on an iPhone draws the page behind its floating toolbar, but ends the window
+// above it. It does not say how tall either bar is; 60 is about what the one
+// with the clock takes at the top.
+function behindToolbar() {
+  const version = /iPhone.* Version\/(\d+)/.exec(navigator.userAgent);
+  if (!version || Number(version[1]) < 26) return 0;
+  const upright = window.innerHeight > window.innerWidth;
+  const tall = (upright ? Math.max : Math.min)(screen.width, screen.height);
+  return Math.min(160, Math.max(0, tall - window.innerHeight - (upright ? 60 : 0)));
+}
+
 // The page's background color.
 function paper() {
   const colors = [document.body, document.documentElement]
@@ -279,7 +296,7 @@ function paper() {
   return colors.find((color) => rgba(color)[3] > 0.5) ?? '#fff';
 }
 
-export function pageCloth({ flip, fallPace = 0.7 }) {
+export function pageCloth({ flip, fallPace = 0.7, lands = true }) {
   const canvas = document.createElement('canvas');
   canvas.dataset.notCloth = '';
   canvas.setAttribute('aria-hidden', 'true');
@@ -348,19 +365,21 @@ export function pageCloth({ flip, fallPace = 0.7 }) {
   canvas.addEventListener('webglcontextrestored', setUp);
 
   // Lays a sheet with the page's picture over the page, then flips the page.
-  async function cover() {
+  async function cover(landing) {
     await prepare();
     finish();
     if (!gpu) throw new Error('The graphics context was lost.');
     const width = document.documentElement.clientWidth;
-    const height = window.innerHeight;
+    const below = behindToolbar();
+    const height = window.innerHeight + below;
     const scale = Math.min(devicePixelRatio || 1, 3, PIXELS_MAX / Math.max(width, height),
       gl.getParameter(gl.MAX_TEXTURE_SIZE) / Math.max(width, height));
     const meters = LONG_SIDE / Math.max(width, height); // per CSS pixel
-    const cells = Math.max(16, 8 * Math.round((detail * Math.min(1, width / height)) / 8));
+    const along = landing ? Math.max(32, Math.round(detail * 2 / 3 / 8) * 8) : detail; // folds cost time
+    const cells = Math.max(16, 8 * Math.round((along * Math.min(1, width / height)) / 8));
     const shape = { width: width * meters, height: height * meters, gather: 1, fold: 0 };
     const [hung, picture] = await Promise.all([
-      ask({ cells, shape, settle: false }), photograph(width, height, scale),
+      ask({ cells, shape, settle: false, lands: landing }), photograph(width, height, scale),
     ]);
     const background = rgba(paper()).slice(0, 3);
     sheet = {
@@ -375,6 +394,7 @@ export function pageCloth({ flip, fallPace = 0.7 }) {
       view: [2 * EYE / shape.width, 2 * EYE / shape.height, EYE, 0],
       frame: 0, frames: [], ended: null, leaving: 0,
       rate: 1, // how fast its time runs
+      landing, fallen: -1, // s since it was let go
       flipped: false, // only for a look behind: flip back when it ends
     };
     canvas.width = picture.width;
@@ -386,6 +406,13 @@ export function pageCloth({ flip, fallPace = 0.7 }) {
     upload(picture);
     draw();
     canvas.style.display = 'block';
+    if (below) {
+      // Safari cuts fixed elements off at the toolbar, but not the page itself.
+      Object.assign(canvas.style, { position: 'absolute', top: '0', left: '0' });
+      const at = canvas.getBoundingClientRect();
+      canvas.style.top = `${-at.top}px`;
+      canvas.style.left = `${-at.left}px`;
+    }
     flip();
     sheet.flipped = true;
     const done = new Promise((resolve) => { sheet.ended = resolve; });
@@ -460,7 +487,7 @@ export function pageCloth({ flip, fallPace = 0.7 }) {
     gl.uniform1i(wall.at.shadow, 1);
     gl.uniform4fv(wall.at.view, sheet.view);
     gl.uniform4f(wall.at.pool, 0, 0, 0, 0.28 * Math.min(1, sheet.age / 0.25));
-    gl.uniform2f(wall.at.wall, -0.12, 0);
+    gl.uniform2f(wall.at.wall, WALL, 0);
     gl.bindVertexArray(gpu.wallArray);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
@@ -492,6 +519,11 @@ export function pageCloth({ flip, fallPace = 0.7 }) {
       s.pace += 0.1 * (Math.min(passed, 0.1) - s.pace);
       s.debt += s.rate * passed;
       s.age += Math.min(passed, 0.1);
+      if (s.landing && s.fallen >= 0) {
+        s.fallen += s.rate * Math.min(passed, 0.1);
+        const t = Math.min(1, s.fallen / 0.8);
+        s.view[3] = -LOOK_DOWN * t * t * (3 - 2 * t);
+      }
     }
     s.last = now;
     if (s.debt >= s.span && s.ahead) {
@@ -500,7 +532,7 @@ export function pageCloth({ flip, fallPace = 0.7 }) {
       s.to = s.ahead.positions;
       s.debt -= s.span;
       s.span = s.ahead.steps * STEP;
-      if (s.ahead.top < -0.5 * s.shape.height - 0.15) { finish(); return; }
+      if (s.ahead.top < -0.5 * s.shape.height - (s.landing ? 0.3 : 0.15)) { finish(); return; }
       s.ahead = null;
     }
     s.debt = Math.min(s.debt, s.span);
@@ -534,13 +566,27 @@ export function pageCloth({ flip, fallPace = 0.7 }) {
 
   // Lets the sheet fall, coming off its pins from the right.
   function fall() {
+    if (sheet.fallen >= 0) return; // letting go of the cord asks again
     worker.postMessage({ type: 'release' });
     canvas.style.pointerEvents = 'none'; // the page behind is live already
-    sheet.wind = 1.4;
+    sheet.wind = sheet.landing ? -0.6 : 1.4; // toward the page behind, to fold up there
     sheet.rate = fallPace;
     sheet.flipped = false;
     sheet.falling = sheet.held.map((held, pin) => (held ? pin : -1)).filter((pin) => pin >= 0).reverse();
-    sheet.leaving = setTimeout(finish, 5000 / fallPace);
+    sheet.fallen = 0;
+    sheet.leaving = sheet.landing
+      ? setTimeout(openFloor, 1000 * HEAP_TIME / fallPace) : setTimeout(finish, 5000 / fallPace);
+  }
+
+  function openFloor() {
+    worker.postMessage({ type: 'open' });
+    sheet.leaving = setTimeout(finish, 3000 / fallPace);
+  }
+
+  function fade(ms) {
+    canvas.style.transition = `opacity ${ms}ms`;
+    canvas.style.opacity = 0;
+    sheet.leaving = setTimeout(finish, ms);
   }
 
   // Hangs the sheet back up and turns it into the page again.
@@ -553,9 +599,7 @@ export function pageCloth({ flip, fallPace = 0.7 }) {
     s.leaving = setTimeout(() => {
       flip();
       s.flipped = false;
-      canvas.style.transition = 'opacity 0.35s';
-      canvas.style.opacity = 0;
-      s.leaving = setTimeout(finish, 350);
+      fade(350);
     }, 700);
   }
 
@@ -576,7 +620,7 @@ export function pageCloth({ flip, fallPace = 0.7 }) {
   async function drop() {
     if (calm.matches) return plain();
     let covered;
-    try { covered = await cover(); } catch { return plain(); }
+    try { covered = await cover(lands); } catch { return plain(); }
     canvas.style.pointerEvents = 'none';
     fall();
     return covered.done;
@@ -604,7 +648,7 @@ export function pageCloth({ flip, fallPace = 0.7 }) {
       else if (loose < PINS) putBack();
     };
     if (calm.matches) return { move() {}, end() { flip(); } };
-    cover().then(() => {
+    cover(lands).then(() => {
       held = sheet;
       worker.postMessage({ type: 'grab', at: place(startX, startY, 0) });
       update();
@@ -618,7 +662,7 @@ export function pageCloth({ flip, fallPace = 0.7 }) {
 
   // Leaves the page hanging as cloth, to be pulled anywhere, until stop().
   async function play() {
-    const { done } = await cover();
+    const { done } = await cover(false);
     canvas.style.pointerEvents = 'auto';
     sheet.wind = 0.5;
     return { done, stop() { if (sheet) putBack(); } };

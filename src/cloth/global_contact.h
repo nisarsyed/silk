@@ -45,8 +45,11 @@ void sl_contact_slope(const sl_world_state *state, uint32_t cloth,
 void sl_contact_restrict(const sl_world_state *state, uint32_t cloth,
                          sl_lane4 *a);
 
-/* Makes x, a trial step from x_last, respect contact and friction. Returns
- * the decrease in potential the slope at x_last predicts for it, J. */
-double sl_contact_project(sl_world_state *state, uint32_t cloth);
+/* Makes x, a trial step from x_last, respect contact and friction. With
+ * `sweeps` it then also settles the vertices near contact one at a time,
+ * which helps most moves but need not lower the energy, and returns whether
+ * there were any. Without, x tends to x_last as the step does. */
+bool sl_contact_project(sl_world_state *state, uint32_t cloth, bool sweeps);
+double sl_contact_fall(const sl_world_state *state, uint32_t cloth);
 
 #endif /* SILK_GLOBAL_CONTACT_H */

@@ -421,7 +421,11 @@ bool sl_world_cloth_add(sl_world *world, const sl_cloth_desc *desc,
     *cloth = s->cloth_count;
     s->cloth_count++;
     if (sl_self_enabled(s)) {
-        sl_self_build(s);
+        if (s->global != NULL) {
+            sl_near_build(s);
+        } else {
+            sl_self_build(s);
+        }
     }
     return true;
 }

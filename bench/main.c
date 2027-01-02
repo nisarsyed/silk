@@ -8,8 +8,7 @@
  * (examples/pool); its hash must equal the serial one, since results may
  * not depend on the thread count.
  *
- * --solver global uses the global solver, which has no self contact yet:
- * scenes with it are skipped.
+ * --solver global uses the global solver.
  *
  * usage: sl_bench [--steps N] [--warmup N] [--scene NAME] [--threads N]
  *                 [--solver vbd|global] */
@@ -31,7 +30,6 @@ typedef struct sb_scene {
     const char *name;
     const char *about;
     uint32_t cells;
-    bool self_contact;
     bool (*build)(sl_world *world, uint32_t cells);
 } sb_scene;
 
@@ -166,6 +164,7 @@ static bool sb_build_pile(sl_world *world, uint32_t cells)
     c.triangle_capacity = layers * tn;
     c.cloth_capacity = layers;
     c.gravity = sl_vec3_make(0.0f, -9.81f, 0.0f);
+    c.solver = sb_solver;
     c.self_contact_capacity = 8u * layers * n;
     sl_vec3 *positions = malloc(sizeof(sl_vec3) * n);
     uint32_t *indices = malloc(sizeof(uint32_t) * 3u * tn);
@@ -201,20 +200,20 @@ static bool sb_build_pile(sl_world *world, uint32_t cells)
 }
 
 static const sb_scene k_scenes[] = {
-    { "curtain-32", "1 m curtain, two corner pins, 32 x 32 cells", 32u, false,
+    { "curtain-32", "1 m curtain, two corner pins, 32 x 32 cells", 32u,
       sb_build_curtain },
-    { "curtain-64", "1 m curtain, two corner pins, 64 x 64 cells", 64u, false,
+    { "curtain-64", "1 m curtain, two corner pins, 64 x 64 cells", 64u,
       sb_build_curtain },
     { "swing-32", "1 m sheet swinging from two corners, 32 x 32 cells", 32u,
-      false, sb_build_swing },
+      sb_build_swing },
     { "swing-64", "1 m sheet swinging from two corners, 64 x 64 cells", 64u,
-      false, sb_build_swing },
+      sb_build_swing },
     { "drape-64", "1.2 m sheet onto sphere and ground, 64 x 64 cells", 64u,
-      false, sb_build_drape },
-    { "flag-48", "1.5 x 1 m flag in 6 m/s wind, 48 x 48 cells", 48u, false,
+      sb_build_drape },
+    { "flag-48", "1.5 x 1 m flag in 6 m/s wind, 48 x 48 cells", 48u,
       sb_build_flag },
     { "pile-30", "3 sheets dropped on a sphere, self contact, 30 x 30 cells",
-      30u, true, sb_build_pile },
+      30u, sb_build_pile },
 };
 
 static double sb_seconds(void)
@@ -323,12 +322,6 @@ int main(int argc, char **argv)
     for (size_t s = 0; s < sizeof(k_scenes) / sizeof(k_scenes[0]); s++) {
         const sb_scene *scene = &k_scenes[s];
         if (only != NULL && strcmp(only, scene->name) != 0) {
-            continue;
-        }
-        if (use_global && scene->self_contact) {
-            printf("%-12s skipped: the global solver has no self contact yet\n",
-                   scene->name);
-            ran++;
             continue;
         }
         double ms[2] = { 0.0, 0.0 };
