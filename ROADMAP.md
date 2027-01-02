@@ -31,8 +31,8 @@ thousands of elements in real time on a laptop-class CPU and in a browser.
 
 **Status:** 0.1.0 is a 3D cloth engine: the VBD cloth solver (Milestone 1),
 Offset Geometric Contact for self and cloth–cloth contact (Milestone 2), and
-deterministic threading. A second, global cloth solver is available for
-contact-free cloth and is meant to replace VBD (stage 1 below). Rigid bodies
+deterministic threading. A second, global cloth solver is available and is
+meant to replace VBD (stages 1 and 4 below). Rigid bodies
 have collision detection and a chosen solver, but no public API.
 
 Silk was an unreleased 2D rigid-body engine through 0.4.0. In October 2026 it
@@ -145,7 +145,8 @@ collider contact alone.
 - [x] Fixed-step frame pacing, using the lessons from the archived 2D stack
 - [x] Grabbing without contact
 - [x] A sheet over a ball to drag
-- [ ] On a website, after stage 4
+- [x] The page lands in a heap
+- [ ] On a website
 
 ### Stage 4 — Contact
 
@@ -154,7 +155,8 @@ In this order, judged over many jittered runs:
 - [x] Colliders: vertices kept on the surface, and friction inside the solve, without touching the matrix ([docs/solver.md](docs/solver.md#contact-with-colliders))
 - [ ] Colliders at least as accurate as VBD on fine cloth too: at 48×48 three of four scenes are still behind
 - [x] Late speed spikes on stiff drapes (#140): none in 24 runs
-- [ ] Self contact and cloth–cloth contact. If the global solver never matches VBD here, VBD stays for this part only
+- [x] Self contact and cloth–cloth contact: 5 times faster than VBD on the benchmark's pile, without a crossing in 120 runs ([docs/solver.md](docs/solver.md#self-contact))
+- [ ] Cloth that folds up as fast as it should: four iterations do not resolve buckling, and VBD is ahead here
 - [ ] Bounded pinned vertices (#134) and recovery of cloth that already intersects itself (#135)
 - [ ] Directional bounds: Divide and Truncate (Chen et al., SIGGRAPH 2026) limits only motion toward the other surface, where today's bounds limit every direction. Detection is most of the pile's cost, so this matters more there than the solver
 - [ ] Moving colliders, with velocity in friction and no tunneling, and colliders that cloth cannot be pushed through

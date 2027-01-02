@@ -31,6 +31,7 @@ silk_module(cloth
     cloth/factor.c
     cloth/global.c
     cloth/global_contact.c
+    cloth/global_self.c
     cloth/grid.c
     cloth/mesh.c
     cloth/self_contact.c

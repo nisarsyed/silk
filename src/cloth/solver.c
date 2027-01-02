@@ -116,7 +116,8 @@ uint32_t sl_solver_substep_count(const sl_world_state *s, float dt,
     *limited = false;
     if (s->global != NULL) {
         /* Its line search needs no stability bound. */
-        return (s->substep_default && s->collider_count > 0u)
+        return (s->substep_default &&
+                (s->collider_count > 0u || sl_self_enabled(s)))
                    ? SL_GLOBAL_CONTACT_SUBSTEP_COUNT_DEFAULT
                    : count;
     }
@@ -133,7 +134,7 @@ uint32_t sl_solver_substep_count(const sl_world_state *s, float dt,
  * the move from that state intersection-free without CCD. */
 static void sl_solver_constrain(sl_world_state *s)
 {
-    if (sl_self_enabled(s)) {
+    if (sl_self_enabled(s) && s->global == NULL) {
         s->self_bound_hits += sl_self_constrain(s);
     }
 }
@@ -227,7 +228,7 @@ void sl_solver_substep_begin(sl_world_state *s, float h, float alpha)
 
 void sl_solver_redetect(sl_world_state *s)
 {
-    if (!sl_self_enabled(s)) {
+    if (!sl_self_enabled(s) || s->global != NULL) {
         return;
     }
     const float threshold =
@@ -403,7 +404,7 @@ void sl_solver_substep_end(sl_world_state *s, float h)
     for (uint32_t i = 0; i < s->vertex_count; i++) {
         contacts += (s->contact[i] != 0u) ? 1u : 0u;
     }
-    if (sl_self_enabled(s)) {
+    if (sl_self_enabled(s) && s->global == NULL) {
         sl_self_friction(s, h);
     }
     for (uint32_t c = 0; c < s->cloth_count; c++) {

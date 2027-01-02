@@ -43,8 +43,9 @@ extern "C" {
  * tests/test_global.c. */
 #define SL_GLOBAL_SUBSTEP_COUNT_DEFAULT 1u
 #define SL_GLOBAL_ITERATION_COUNT_DEFAULT 4u
-/* The substep default once the world has a collider: contact changes within
- * a step, and at 1 substep cloth floated over what it should fall around. */
+/* The substep default once the world has a collider or self contact: contact
+ * changes within a step, and at 1 substep cloth floated over what it should
+ * fall around. */
 #define SL_GLOBAL_CONTACT_SUBSTEP_COUNT_DEFAULT 4u
 
 /* Stability bound on h^2 * sigma, where sigma (1/s^2) is a vertex's rest
@@ -109,11 +110,13 @@ typedef enum sl_cloth_solver {
      * of time and one or two substeps: 14 to 45 times faster without
      * contact, more so for finer cloth. Against colliders it keeps cloth
      * exactly outside, holds it with static friction that does not creep,
-     * and ignores collision_stiffness. It has no self contact yet:
-     * sl_world_init rejects a self_contact_capacity above 0. The matrix is
-     * factored in the next step after a cloth is added, a vertex is pinned,
-     * unpinned, attached or detached, or dt changes; moving a pin or an anchor
-     * costs nothing extra. */
+     * and ignores collision_stiffness. With self contact it solves all
+     * cloths together, 5 times faster than vertex blocks on the benchmark's
+     * pile, and ignores self_contact_stiffness: contacts are as stiff as the
+     * cloth's inertia needs. Cloth folds up too slowly at the default
+     * iterations; 8 help. The matrix is factored in the next step after a
+     * cloth is added, a vertex is pinned, unpinned, attached or detached, or
+     * dt changes; moving a pin or an anchor costs nothing extra. */
     SL_CLOTH_SOLVER_GLOBAL = 1
 } sl_cloth_solver;
 
@@ -327,7 +330,8 @@ sl_world_stats sl_world_stats_get(const sl_world *world);
 /* Touched a collider during the final sweep of the last step. */
 #define SL_VERTEX_COLLIDER_CONTACT 0x1u
 /* Held by its self-contact displacement bound since the last detection
- * (see sl_world_step); never set with self contact disabled. */
+ * (see sl_world_step); never set with self contact disabled or by the global
+ * solver, whose limits are on pairs. */
 #define SL_VERTEX_AT_BOUND 0x2u
 
 /* The SL_VERTEX_* flags of one vertex; 0 for an out-of-range cloth or

@@ -90,7 +90,7 @@
 <p class="subtitle">Pull the cord and see what is behind it</p>
 <p class="meta">A test page, 2 min read</p>
 
-<p>Click the cord at the top right and the page you are reading turns to fabric, slips off its pins and falls away. The other theme was hanging behind it all along. Or <strong>drag the cord</strong> down slowly to peel the page back and take a look. Let go early and it swings back into place.</p>
+<p>Click the cord at the top right and the page you are reading turns to fabric, slips off its pins, crumples and drops away. The other theme was hanging behind it all along. Or <strong>drag the cord</strong> down slowly to peel the page back and take a look. Let go early and it swings back into place.</p>
 
 <p><button class="play" id="play" type="button">Grab the page itself</button></p>
 
@@ -129,9 +129,12 @@ sl_world_step(&amp;world, 1.0f / 60.0f);</code></pre>
     if (root.dataset.theme) delete root.dataset.theme;
     else root.dataset.theme = 'light';
   };
-  // ?fall=0.5 to ?fall=1 tries other speeds.
-  const fall = Number(new URLSearchParams(location.search).get('fall'));
-  const sheet = pageCloth({ flip, fallPace: fall >= 0.2 && fall <= 2 ? fall : undefined });
+  // ?fall=0.5 to ?fall=1 tries other speeds, ?land=0 a fall out of view.
+  const query = new URLSearchParams(location.search);
+  const fall = Number(query.get('fall'));
+  const sheet = pageCloth({
+    flip, fallPace: fall >= 0.2 && fall <= 2 ? fall : undefined, lands: query.get('land') !== '0',
+  });
   window.sheet = sheet;
   // Load silk once the page itself is done, so that the first pull is instant.
   const early = () => sheet.prepare().catch(() => {});

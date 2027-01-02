@@ -97,7 +97,7 @@
 <output id="live" for="cells wind"></output>
 
 <h2>Speed test</h2>
-<p>Times a sheet falling over a ball, then one swinging, at several sizes on this device. A frame at 60 per second lasts 16.7 ms, and drawing needs some of that too. It takes up to a minute on a phone; keep this page open.</p>
+<p>Times a sheet folding into a heap, one falling over a ball, then one swinging, at several sizes on this device. A frame at 60 per second lasts 16.7 ms, and drawing needs some of that too. It takes up to a minute on a phone; keep this page open.</p>
 <button id="run" type="button" disabled>Run speed test</button>
 <div class="scroll" id="results" hidden>
   <table>
@@ -173,13 +173,16 @@
       cloth.pause();
       try {
         const scenes = [
-          ...[32, 48, 64].map((cells) => ({ cells, solver: 'global', ball: true })),
-          { cells: 48, solver: 'vbd', ball: true },
+          ...[24, 32, 48, 64].map((cells) => ({ cells, solver: 'global', scene: 'heap' })),
+          { cells: 32, solver: 'vbd', scene: 'heap' },
+          ...[32, 48, 64].map((cells) => ({ cells, solver: 'global', scene: 'ball' })),
+          { cells: 48, solver: 'vbd', scene: 'ball' },
           ...[32, 48, 64, 96, 128].map((cells) => ({ cells, solver: 'global' })),
           ...[32, 64].map((cells) => ({ cells, solver: 'vbd' })),
         ];
-        const nameOf = ({ cells: size, solver, ball }) =>
-          `${size}×${size}${ball ? ' over a ball' : ''}${solver === 'vbd' ? ', old solver' : ''}`;
+        const placeOf = { heap: ' in a heap', ball: ' over a ball' };
+        const nameOf = ({ cells: size, solver, scene }) =>
+          `${size}×${size}${placeOf[scene] ?? ''}${solver === 'vbd' ? ', old solver' : ''}`;
         const announce = () => {
           const next = scenes[body.rows.length];
           if (next) $('run').textContent = `Testing ${nameOf(next)}…`;

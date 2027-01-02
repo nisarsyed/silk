@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "energy.h"
+#include "global_self.h"
 #include "world_internal.h"
 
 /* A vertex this close to a surface, as a share of the cloth's thickness,
@@ -14,8 +15,11 @@
  * step. Median error against a converged run, over the scenes rail, drape,
  * slope and side at 48x48 cells (5 jittered runs): 121, 84, 126, 126 mm.
  * With 3 of each it is 95, 80, 75, 86, but a step in a browser takes about
- * a third longer, and the slowest leave little of a 60 Hz frame to draw. */
+ * a third longer, and the slowest leave little of a 60 Hz frame to draw.
+ * With self contact one sweep does: over 8 runs each of four scenes, mean
+ * heights stayed within 3 cm of those with two. */
 #define SL_CONTACT_SWEEPS 2u
+#define SL_CONTACT_SELF_SWEEPS 1u
 #define SL_CONTACT_RINGS 2u
 
 /* Stiffness holding a block's vertex on a surface, over the trace of the
@@ -48,15 +52,23 @@ static float sl_shell_gap(const sl_world_state *s, uint32_t c, float thickness,
     return sl_collider_distance(&s->colliders[c], p, n) - thickness;
 }
 
-/* p moved out of every shell, and onto collider keep - 1's when keep > 0. */
+/* p moved out of every shell, and onto collider keep - 1's when keep > 0. If
+ * last is given, a gap that was off at last may stay as it was there, so that
+ * p = last does not move. */
 static sl_vec3 sl_push_out(const sl_world_state *s, float thickness,
-                           uint32_t keep, sl_vec3 p)
+                           uint32_t keep, sl_vec3 p, const sl_vec3 *last)
 {
     for (uint32_t c = 0; c < s->collider_count; c++) {
         sl_vec3 n;
         const float gap = sl_shell_gap(s, c, thickness, p, &n);
-        if (gap < 0.0f || keep == c + 1u) {
-            p = sl_vec3_mul_add(p, n, -gap);
+        float rest = 0.0f;
+        if (last != NULL) {
+            sl_vec3 unused;
+            rest = sl_shell_gap(s, c, thickness, *last, &unused);
+            rest = (keep == c + 1u) ? rest : sl_min(rest, 0.0f);
+        }
+        if (gap < rest || keep == c + 1u) {
+            p = sl_vec3_mul_add(p, n, rest - gap);
         }
     }
     return p;
@@ -102,7 +114,7 @@ static sl_vec3 sl_touch_point(const sl_world_state *s, uint32_t i, uint32_t c,
     } else if (after < 0.0f) {
         p = sl_vec3_lerp(from, to, before / (before - after));
     }
-    return sl_push_out(s, thickness, 0u, p);
+    return sl_push_out(s, thickness, 0u, p, NULL);
 }
 
 void sl_contact_begin(sl_world_state *s, uint32_t cloth)
@@ -115,7 +127,7 @@ void sl_contact_begin(sl_world_state *s, uint32_t cloth)
         g->held[i] = 0u;
         if (s->pinned[i] == 0u) {
             sl_lane_set(&g->x[i], sl_push_out(s, rec->thickness, 0u,
-                                              sl_lane_get(g->x[i])));
+                                              sl_lane_get(g->x[i]), NULL));
         }
     }
 }
@@ -297,7 +309,10 @@ static sl_vec3 sl_block_solve(const sl_world_state *s,
     const sl_vec3 x = sl_lane_get(g->x[i]);
     sl_vec3 force;
     sl_vec3 step;
-    const sl_mat3 hessian = sl_block_free(s, rec, i, &force);
+    sl_mat3 hessian = sl_block_free(s, rec, i, &force);
+    if (sl_self_enabled(s)) {
+        sl_near_block(s, i, &force, &hessian);
+    }
     if (!sl_mat3_solve(hessian, force, 0.0f, &step)) {
         return x;
     }
@@ -329,7 +344,7 @@ static sl_vec3 sl_block_solve(const sl_world_state *s,
                           f, 0.0f, &step)) {
             to = sl_vec3_add(x, step);
         }
-        to = sl_push_out(s, rec->thickness, 0u, to);
+        to = sl_push_out(s, rec->thickness, 0u, to, NULL);
     }
     return to;
 }
@@ -375,7 +390,7 @@ static uint32_t sl_near_contact(const sl_world_state *s,
     return count;
 }
 
-double sl_contact_project(sl_world_state *s, uint32_t cloth)
+bool sl_contact_project(sl_world_state *s, uint32_t cloth, bool sweeps)
 {
     sl_global *g = s->global;
     const sl_cloth_record *rec = &s->cloths[cloth];
@@ -384,11 +399,11 @@ double sl_contact_project(sl_world_state *s, uint32_t cloth)
         if (s->pinned[i] != 0u || g->held[i] != 0u) {
             continue;
         }
-        sl_vec3 x =
-            sl_push_out(s, rec->thickness, s->contact[i], sl_lane_get(g->x[i]));
+        const sl_vec3 last = sl_lane_get(g->x_last[i]);
+        sl_vec3 x = sl_push_out(s, rec->thickness, s->contact[i],
+                                sl_lane_get(g->x[i]), sweeps ? NULL : &last);
         if (s->contact[i] != 0u) {
             /* A slide that turns back stops at the anchor. */
-            const sl_vec3 last = sl_lane_get(g->x_last[i]);
             sl_vec3 way = sl_slide(g, i, last);
             if (!(sl_vec3_length_sq(way) > 0.0f)) {
                 way = sl_vec3_neg(
@@ -400,8 +415,13 @@ double sl_contact_project(sl_world_state *s, uint32_t cloth)
         }
         sl_lane_set(&g->x[i], x);
     }
+    if (!sweeps) {
+        return false;
+    }
     const uint32_t count = sl_near_contact(s, rec);
-    for (uint32_t sweep = 0; sweep < SL_CONTACT_SWEEPS; sweep++) {
+    const uint32_t sweep_count =
+        sl_self_enabled(s) ? SL_CONTACT_SELF_SWEEPS : SL_CONTACT_SWEEPS;
+    for (uint32_t sweep = 0; sweep < sweep_count; sweep++) {
         /* Outward from the contacts, then back, so that a change travels
          * both ways. */
         for (uint32_t k = 0; k < count; k++) {
@@ -409,6 +429,14 @@ double sl_contact_project(sl_world_state *s, uint32_t cloth)
             sl_lane_set(&g->x[i], sl_block_solve(s, rec, i));
         }
     }
+    return count > 0u;
+}
+
+double sl_contact_fall(const sl_world_state *s, uint32_t cloth)
+{
+    const sl_global *g = s->global;
+    const sl_cloth_record *rec = &s->cloths[cloth];
+    const uint32_t v0 = rec->vertex_offset;
     double fall = 0.0;
     for (uint32_t i = v0; i < v0 + rec->vertex_count; i++) {
         if (s->pinned[i] != 0u) {

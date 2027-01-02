@@ -26,10 +26,10 @@ silk then runs 10 to 30 times slower. `localhost` is not affected on a Mac.
   It has no dependencies; `mount(canvas, { text })` is all another page needs.
 - `index.html`: the page around it.
 - `page-cloth.js` and `page.html`: a page that turns to cloth itself, at
-  <http://localhost:8137/page.html>. Pull the cord and the page falls off,
-  with the other theme behind it. It draws text, boxes and pictures onto the
+  <http://localhost:8137/page.html>. Pull the cord and the page folds
+  up into a heap and drops out of view, with the other theme behind it;
+  `?land=0` lets it fall straight through instead. It draws text, boxes and pictures onto the
   cloth, but not pseudo-elements, form fields or CSS transforms.
-
 - `silk-ball.js` and `ball.html`: a sheet over a ball you can drag, at
   <http://localhost:8137/ball.html>.
 

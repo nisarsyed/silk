@@ -25,11 +25,11 @@ const floats = (silk, pointer, count) => new Float32Array(silk.memory.buffer, po
 // Hangs a new cloth. With `settle` it swings in first, so it is first seen
 // at ease; with `auto` as well, it moves down to a size this device can step
 // quickly.
-function hang(silk, { cells, auto, wind, run, shape = CURTAIN, settle = true }) {
+function hang(silk, { cells, auto, wind, run, shape = CURTAIN, settle = true, lands = false }) {
   const { width, height, gather, fold } = shape;
   for (;;) {
     const rows = Math.max(1, Math.round((cells * height) / width));
-    if (!silk.web_create(cells, rows, width, height, gather, fold)) {
+    if (!silk.web_create(cells, rows, width, height, gather, fold, lands ? 1 : 0)) {
       throw new Error('Not enough memory.');
     }
     if (!settle) break;
@@ -80,10 +80,13 @@ function step(silk, { winds, run, spare }) {
   );
 }
 
-// Times 60 steps of a fixed scene. Browsers round their clocks to as much as
-// 1 ms, so steps are timed in groups long enough to measure.
-async function time(silk, { cells, solver, ball, id }) {
-  if (!silk.web_bench_begin(cells, solver === 'global' ? 1 : 0, ball ? 1 : 0)) {
+// Times 60 steps of a fixed scene, or 88 for the heap to fold up in: 4, then a
+// multiple of every group size, so that result codes compare across devices.
+// Browsers round their clocks to as much as 1 ms, so steps are timed in groups
+// long enough to measure.
+async function time(silk, { cells, solver, scene, id }) {
+  const number = { swing: 0, ball: 1, heap: 2 }[scene];
+  if (!silk.web_bench_begin(cells, solver === 'global' ? 1 : 0, number)) {
     throw new Error('Not enough memory.');
   }
   let start = performance.now();
@@ -91,7 +94,7 @@ async function time(silk, { cells, solver, ball, id }) {
   const estimate = (performance.now() - start) / 4;
   const group = [1, 2, 4, 7, 14].find((size) => size * estimate >= 12) ?? 28;
   const times = [];
-  for (let done = 4; done < 60; done += group) {
+  for (let done = 4; done < (scene === 'heap' ? 88 : 60); done += group) {
     await new Promise((resolve) => setTimeout(resolve));
     start = performance.now();
     silk.web_bench_step(group);
@@ -102,7 +105,7 @@ async function time(silk, { cells, solver, ball, id }) {
   times.sort((a, b) => a - b);
   postMessage({
     type: 'timed', id,
-    result: { cells, solver, ball, ms: times[times.length >> 1], worst: times.at(-1), hash },
+    result: { cells, solver, scene, ms: times[times.length >> 1], worst: times.at(-1), hash },
   });
 }
 
@@ -114,6 +117,7 @@ const actions = {
   grab: (silk, { at }) => silk.web_grab(...at),
   pull: (silk, { at }) => silk.web_grab_move(...at),
   release: (silk) => silk.web_release(),
+  open: (silk) => silk.web_floor_open(),
   roll: (silk, { at }) => silk.web_ball_move(...at),
   pin: (silk, { pin }) => silk.web_pin_toggle(pin),
 };

@@ -57,9 +57,6 @@ static void test_config_selects_the_solver(void)
 {
     sl_world world = { 0 };
     sl_world_config c = sl_global_config(200u, 400u);
-    c.self_contact_capacity = 100u;
-    SL_EXPECT(!sl_world_init(&world, &c)); /* no self contact yet */
-    c.self_contact_capacity = 0u;
     c.solver = (sl_cloth_solver)2;
     SL_EXPECT(!sl_world_init(&world, &c));
     SL_EXPECT(world.state == NULL);

@@ -672,8 +672,8 @@ multiply-add:
 
 ## The global solver
 
-`SL_CLOTH_SOLVER_GLOBAL` is a second solver for the same equations, for cloth
-without self contact so far. VBD moves one vertex at a time, so stiffness crosses
+`SL_CLOTH_SOLVER_GLOBAL` is a second solver for the same equations, meant to
+replace VBD. VBD moves one vertex at a time, so stiffness crosses
 the sheet slowly, and the stability rule answers with 34 to 128 substeps.
 That count sets the cost, and faster kernels cannot change it. The global
 solver moves the whole sheet at once and takes one substep.
@@ -801,6 +801,67 @@ What did not work:
 - **1 substep.** Contact changes within a step. Cloth then looks calm but
   floats down: a comparison with a converged run shows it, calmness does not.
 
+### Self contact
+
+All cloths are solved together (`global_self.c`). A search finds the
+vertex–triangle and edge–edge pairs within twice the thickness plus a margin.
+Each pair keeps its separating plane until the next search:
+
+- **A limit.** The two sides may not approach by more than 0.9 of their
+  distance along the plane. Pairs the search did not find are farther apart
+  than it looked, so a bound on relative motion, kept in the same tree, covers
+  them. Motion the cloth shares is free.
+- **A spring and friction,** where the two touch. The spring is 8 times as
+  stiff as a vertex's inertia, m / h². At a fixed 10⁴ N/m the line search cut
+  most moves, and piles hung 0.13 m too high.
+
+A move that breaks a limit is cut back along its own line, and a new search
+follows. The stored pairs are only a cache: with room for 10, the rest are
+held apart by the bound, and nothing crosses.
+
+No run of 120 crossed itself: 20 jittered runs of 2 s on each of six scenes
+(upright sheets that land in a heap, a sheet over a small ball, a swing, two
+and three stacked sheets). None gained more than 0.21 J.
+
+Times are the median step over 1.5 s, in 2 runs, on one thread of an Apple M4
+Pro. μ = λ = 2·10³ N/m. Height is the mean above the floor after 0.5 s and
+1.5 s.
+
+| Scene | VBD | Global | VBD height | Global height |
+| --- | ---: | ---: | ---: | ---: |
+| Upright sheet, 48×48 | 118 ms | 3.7 ms | 0.17, 0.09 m | 0.47, 0.39 m |
+| Sheet over a small ball, 32×32 | 34 ms | 2.0 ms | 0.25, 0.23 m | 0.33, 0.21 m |
+| Two stacked sheets, 32×32 | 66 ms | 5.5 ms | 0.68, 0.67 m | 0.83, 0.68 m |
+| Three stacked sheets, 24×24 | 52 ms | 6.9 ms | 0.70, 0.68 m | 0.83, 0.70 m |
+
+The benchmark's pile takes 10 ms against 54. In a browser on the same machine
+an upright 48×48 sheet takes 7 ms and 17 at worst. On an iPhone (Safari 27.2)
+it takes 7.4 ms and 10.3 at worst, and a 64×64 one 13 and 18.8, with the same
+final positions, bit for bit.
+
+**It folds up too slowly.** Four iterations do not resolve fast buckling. An
+upright 64×40 sheet let go along a wall is at 0.35 m after 2 s, and at 0.14 m
+with 8 iterations, which take twice as long. Use those where cloth has to
+collapse. Going first to where each vertex would coast did not help.
+
+**Cloth that stops must be in balance.** Cloth whose solver finds no
+acceptable move stops in mid-air. It looks calm, and nothing crosses, so
+neither check notices. This happened in five ways:
+
+- The line search gave up because pinned vertices inflated what counts as
+  rounding.
+- A move that was cut short did not lead to a new search.
+- Contact moved a vertex by a fixed amount however short the move: the vertex
+  sweep where cloth rests on cloth and on a collider at once, or a snap back
+  onto the surface. When a trial fails, the next one leaves out both.
+- A pair at its limit is pushed a little further back than needed, which a
+  short move cannot undo. A new search gives it room again.
+- The history asked for a huge move, the limits cut it to nothing, and nothing
+  passed for success, for ever.
+
+`test_global_self.c` therefore checks that no sheet stops with more than
+10⁻⁶ J to gain. At rest it is about 10⁻⁷.
+
 ### Keep the history, but not rounding
 
 L-BFGS learns the stiffness from its last 8 moves, and they carry over from
@@ -823,7 +884,11 @@ what rounding the coordinates can cause.
 
 ### Limits
 
-- **No self contact.** The world rejects it.
+- **Folds up too slowly**; see [self contact](#self-contact).
+- **Sliding cloth on cloth is a little sticky.** On a 20° slope a patch holds
+  at a friction of 0.8, creeping 0.1 mm/s. At 0.1 it slides 0.23 m in 0.5 s
+  where Coulomb's law gives 0.31, and at 0.3, which should slide, it stays:
+  the two meshes catch on each other's edges.
 - **Less accurate than VBD on fine cloth in contact**; see the table above.
 - **Falls too slowly onto colliders.** A 48×48 sheet dropped on a ball was
   about 0.2 s late half way, though it settled within 2 mm of the converged
