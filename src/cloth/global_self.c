@@ -15,6 +15,9 @@
 /* Distances within this many float steps of the largest coordinate count as
  * none: what rounding positions and boxes can take, with room to spare. */
 #define SL_NEAR_FLOOR_ULPS 64.0f
+/* Edges at a smaller angle than this, squared, count as parallel: 1e-3 rad,
+ * where rounding still leaves their cross product 3 digits. */
+#define SL_NEAR_PARALLEL_SQ 1.0e-6f
 /* Passes over the limits per trial. They were met within these in every run
  * measured; if not, the trial is given up. */
 #define SL_NEAR_PASSES 8u
@@ -384,12 +387,49 @@ static bool sl_near_edge_feasible(const sl_world_state *s, sl_vec3 p,
                                   opposite, count);
 }
 
+/* sep without its part along the edge from a to b. */
+static sl_vec3 sl_near_across(sl_vec3 sep, sl_vec3 a, sl_vec3 b)
+{
+    const sl_vec3 e = sl_vec3_sub(b, a);
+    const float length_sq = sl_vec3_length_sq(e);
+    return (length_sq > 0.0f)
+               ? sl_vec3_mul_add(sep, e, -sl_vec3_dot(sep, e) / length_sq)
+               : sep;
+}
+
+/* The unit vector along n, on the side of sep; along sep if n is zero. */
+static sl_vec3 sl_near_toward(sl_vec3 n, sl_vec3 sep)
+{
+    if (!(sl_vec3_length_sq(n) > 0.0f)) {
+        n = sep;
+    }
+    const float length = sl_vec3_length(n);
+    return sl_vec3_scale(n, (sl_vec3_dot(n, sep) < 0.0f) ? -1.0f / length
+                                                         : 1.0f / length);
+}
+
+/* How far apart the plane's normal holds the two sides of a pair. Never more
+ * than their distance, and a limit on it is safe whatever the normal. */
+static float sl_near_gap(const sl_world_state *s, bool edges,
+                         const uint32_t v[4], sl_vec3 normal)
+{
+    const sl_lane4 *x = s->global->x;
+    const sl_vec3 x0 = sl_lane_get(&x[v[0]]);
+    float along[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    for (uint32_t j = 1; j < 4u; j++) {
+        along[j] = sl_vec3_dot(normal, sl_vec3_sub(sl_lane_get(&x[v[j]]), x0));
+    }
+    const float high = sl_max(along[2], along[3]);
+    return edges ? sl_min(0.0f, along[1]) - high : -sl_max(along[1], high);
+}
+
 /* Records a pair at distance d along the unit vector normal, as a limit and,
  * when share > 0, as a contact. */
 static void sl_near_add(sl_world_state *s, bool edges, const uint32_t v[4],
                         const float w[4], sl_vec3 normal, float d, float share)
 {
     sl_near *n = &s->global->near_cloth;
+    d = sl_max(0.0f, sl_min(d, sl_near_gap(s, edges, v, normal)));
     n->closest = sl_min(n->closest, d);
     if (n->face_count + n->edge_count < n->guard_capacity) {
         sl_guard *g = edges ? &n->guard[n->guard_capacity - ++n->edge_count]
@@ -445,17 +485,25 @@ static void sl_near_face(sl_world_state *s, uint32_t v, uint32_t t)
     }
     float share = 0.0f;
     if (c.distance > 0.0f) {
-        sep = sl_vec3_scale(sep, 1.0f / c.distance);
+        /* Rounding in the closest point tilts sep, and the closer the sides
+         * the more. Cloth that slides along a tilted plane gets through. */
+        sl_vec3 normal = sep;
         uint32_t first = t;
         bool on = true;
-        if (c.kind == SL_FEATURE_VERTEX) {
+        if (c.kind == SL_FEATURE_FACE) {
+            normal =
+                sl_vec3_cross(sl_vec3_sub(q[1], q[0]), sl_vec3_sub(q[2], q[0]));
+        } else if (c.kind == SL_FEATURE_VERTEX) {
             uint32_t unused;
             on = sl_near_vertex_feasible(s, p, i[c.a], v, v, &unused);
             first = sl_first_triangle(s, i[c.a], i[c.a], v);
         } else if (c.kind == SL_FEATURE_EDGE) {
+            normal = sl_near_across(sep, sl_lane_get(&x[i[c.a]]),
+                                    sl_lane_get(&x[i[c.b]]));
             on = sl_near_edge_feasible(s, p, i[c.a], i[c.b]);
             first = sl_first_triangle(s, i[c.a], i[c.b], v);
         }
+        sep = sl_near_toward(normal, sep);
         share = (on && first == t) ? 1.0f : 0.0f;
     }
     const uint32_t vertex[4] = { v, i[0], i[1], i[2] };
@@ -502,7 +550,21 @@ static void sl_near_edges(sl_world_state *s, const uint32_t *e,
     }
     float share = 0.0f;
     if (d > 0.0f) {
-        sep = sl_vec3_scale(sep, 1.0f / d);
+        /* As for a face. Nearly parallel edges have no common normal, but
+         * across one is then across the other. */
+        const bool on_e = a > 0.0f && a < 1.0f;
+        const bool on_f = b > 0.0f && b < 1.0f;
+        const sl_vec3 u = sl_vec3_sub(p[1], p[0]);
+        const sl_vec3 w = sl_vec3_sub(q[1], q[0]);
+        sl_vec3 normal = sl_vec3_cross(u, w);
+        if (!on_e || !on_f ||
+            sl_vec3_length_sq(normal) <= SL_NEAR_PARALLEL_SQ *
+                                             sl_vec3_length_sq(u) *
+                                             sl_vec3_length_sq(w)) {
+            normal = on_e ? sl_near_across(sep, p[0], p[1]) : sep;
+            normal = on_f ? sl_near_across(normal, q[0], q[1]) : normal;
+        }
+        sep = sl_near_toward(normal, sep);
         share = sl_near_side(s, pc, e[0], e[1], f[0], f[1], b) +
                 sl_near_side(s, qc, f[0], f[1], e[0], e[1], a);
     }
@@ -702,7 +764,8 @@ static void sl_patch_search(sl_world_state *s)
             continue;
         }
         n->nearest = n->reach;
-        const uint32_t found = n->face_count + n->edge_count;
+        const uint32_t dropped = s->self_dropped;
+        const uint32_t found = n->face_count + n->edge_count + s->self_dropped;
         sl_near_leaves(s, k, k);
         for (uint32_t q = n->patch_leaf_offset[k];
              q < n->patch_leaf_offset[k + 1u]; q++) {
@@ -711,8 +774,12 @@ static void sl_patch_search(sl_world_state *s)
         /* Rounding could take the last of it. */
         const float left = n->nearest - n->query - 4.0f * n->floor;
         n->room[k] = sl_max(left, 0.0f);
-        n->slack[k] =
-            (n->face_count + n->edge_count > found) ? 0.0f : n->room[k];
+        n->slack[k] = n->room[k];
+        if (n->face_count + n->edge_count + s->self_dropped > found) {
+            n->slack[k] = 0.0f;
+        }
+        /* Dropped pairs are closer than any not found. */
+        n->room[k] = (s->self_dropped > dropped) ? 0.0f : n->room[k];
         n->slack_found[k] = n->slack[k];
     }
     n->query = query;

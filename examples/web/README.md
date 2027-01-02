@@ -11,7 +11,7 @@ python3 -m http.server --directory build/web/web 8137
 ```
 
 Then open <http://localhost:8137>. `?text=hello` prints other text on the
-cloth, and `?cells=96` starts with a finer one.
+cloth, and `?cells=64` starts with a finer one.
 
 To try it on a phone, serve it over `https`. On iOS 27, Safari does not
 compile code on plain `http` pages

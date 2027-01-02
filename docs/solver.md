@@ -821,7 +821,19 @@ held apart by the bound, and nothing crosses.
 
 No run of 120 crossed itself: 20 jittered runs of 2 s on each of six scenes
 (upright sheets that land in a heap, a sheet over a small ball, a swing, two
-and three stacked sheets). None gained more than 0.21 J.
+and three stacked sheets). None gained more than 0.23 J.
+
+None of those pulls hard. A hanging sheet yanked about by hand crossed itself
+in 39 runs of 400, and with room for 40 contacts in 81 of 200. Both causes are
+fixed, and neither happened again in as many runs:
+
+- **The plane was tilted.** Pulled hard, edges end up micrometers apart. The
+  closest points are rounded to 10⁻⁷ m, so a normal taken from them is then
+  off by several percent, and cloth that slides a few millimeters along such a
+  plane is through. The normal now comes from the edges or the triangle, and
+  the limit is the gap along it, which is safe for any normal.
+- **Dropped pairs between neighbours were forgotten.** A patch that lost pairs
+  for lack of room still counted as having found none.
 
 Times are the median step over 1.5 s, in 2 runs, on one thread of an Apple M4
 Pro. μ = λ = 2·10³ N/m. Height is the mean above the floor after 0.5 s and
@@ -834,7 +846,7 @@ Pro. μ = λ = 2·10³ N/m. Height is the mean above the floor after 0.5 s and
 | Two stacked sheets, 32×32 | 66 ms | 5.5 ms | 0.68, 0.67 m | 0.83, 0.68 m |
 | Three stacked sheets, 24×24 | 52 ms | 6.9 ms | 0.70, 0.68 m | 0.83, 0.70 m |
 
-The benchmark's pile takes 10 ms against 54. In a browser on the same machine
+The benchmark's pile takes 11 ms against 54. In a browser on the same machine
 an upright 48×48 sheet takes 7 ms and 17 at worst. On an iPhone (Safari 27.2)
 it takes 7.4 ms and 10.3 at worst, and a 64×64 one 13 and 18.8, with the same
 final positions, bit for bit.
@@ -846,7 +858,7 @@ collapse. Going first to where each vertex would coast did not help.
 
 **Cloth that stops must be in balance.** Cloth whose solver finds no
 acceptable move stops in mid-air. It looks calm, and nothing crosses, so
-neither check notices. This happened in five ways:
+neither check notices. This happened in six ways:
 
 - The line search gave up because pinned vertices inflated what counts as
   rounding.
@@ -858,6 +870,10 @@ neither check notices. This happened in five ways:
   short move cannot undo. A new search gives it room again.
 - The history asked for a huge move, the limits cut it to nothing, and nothing
   passed for success, for ever.
+- A vertex at rest in the corner of floor and wall was sent into the wall, or
+  one on the floor against the way it was driven. It stayed, and the move was
+  no help without it. Such vertices are now held, and the move is worked out
+  again. This stopped 1 sheet in 150, with 5·10⁻⁶ J to gain.
 
 `test_global_self.c` therefore checks that no sheet stops with more than
 10⁻⁶ J to gain. At rest it is about 10⁻⁷.
