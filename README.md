@@ -3,6 +3,15 @@
 A portable, data-oriented 3D cloth simulation engine written in C. The core is
 renderer-independent, deterministic, and has no third-party dependencies.
 
+![A web page turns to cloth, slips off its pins, folds into a heap and drops out of view, with the light version of the page behind it](docs/media/page.webp)
+
+| | |
+| --- | --- |
+| ![A checked sheet falls over a ball and is carried along as the ball moves](docs/media/ball.webp) | ![A hanging cloth with the word silk on it is pulled aside and swings back](docs/media/curtain.webp) |
+
+These are the [browser demos](#browser-demo), recorded at their real speed in
+Chrome on a Mac. They use the faster, experimental solver described below.
+
 silk simulates triangle-mesh cloth with **Vertex Block Descent** (VBD; Chen et
 al., SIGGRAPH 2024). VBD solves each implicit-Euler step as an energy
 minimization through per-vertex Newton steps, run color by color, so a color
@@ -109,8 +118,8 @@ runs 150 fixed steps, saves the frame, and exits.
 ## Browser demo
 
 [examples/web](examples/web/README.md) runs the global solver in a browser, on
-a laptop or a phone: a hanging cloth to pull around with a speed test, and a
-web page that turns to cloth.
+a laptop or a phone: a hanging cloth to pull around with a speed test, a sheet
+over a ball to drag, and a web page that turns to cloth.
 
 ## Deterministic benchmark
 
